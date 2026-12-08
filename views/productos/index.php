@@ -53,6 +53,9 @@
                         </button>
                     </div>
                     <div class="col-xl-3 col-lg-3 col-md-6 text-md-end d-flex align-items-center justify-content-md-end gap-2">
+                        <button type="button" class="btn btn-outline-primary shadow-sm" onclick="toggleFiltroPeriodoVentas()" title="Mostrar u ocultar filtros de período">
+                            <i class="bi bi-funnel"></i> Filtro
+                        </button>
                         <button class="btn btn-success fw-bold shadow-sm" onclick="abrirModalVentaProducto()">
                             <i class="bi bi-cart-plus me-1"></i> + Registrar Venta
                         </button>
@@ -61,7 +64,7 @@
             </div>
 
             <!-- Controles de Período de Ventas (Día / Semana / Mes) -->
-            <div class="agenda-bar mb-3">
+            <div class="agenda-bar mb-3 d-none" id="divControlesPeriodoVentas">
                 <div class="row g-3 align-items-center">
                     <!-- Selector de Tipo de Vista (Día / Semana / Mes) -->
                     <div class="col-xl-4 col-lg-5 col-md-12">
@@ -83,10 +86,6 @@
                         <button class="btn btn-outline-primary" onclick="cambiarPeriodoVentas(-1)" title="Período Anterior">
                             <i class="bi bi-chevron-left"></i>
                         </button>
-
-                        <div id="wrapper_nav_dia_ventas" class="flex-grow-1">
-                            <input type="date" class="form-control fw-bold text-center border-primary" id="prod_fecha_ventas" onchange="onCambiarFechaVentas(this.value)">
-                        </div>
 
                         <div id="wrapper_nav_semana_ventas" class="flex-grow-1 d-none text-center">
                             <div class="badge bg-light text-primary border border-primary px-3 py-2 fs-6 w-100 text-truncate" id="prod_label_periodo_semana">

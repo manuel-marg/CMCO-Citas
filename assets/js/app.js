@@ -3918,6 +3918,12 @@ function onCambiarFechaVentas(value) {
     cargarVentasProductos();
 }
 
+function toggleFiltroPeriodoVentas() {
+    const el = document.getElementById('divControlesPeriodoVentas');
+    if (!el) return;
+    el.classList.toggle('d-none');
+}
+
 function renderizarVentasProductos(data) {
     const tbody = document.getElementById('tbody_ventas_productos');
     const ventas = Array.isArray(data.ventas) ? data.ventas : [];
