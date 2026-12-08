@@ -3820,7 +3820,10 @@ function actualizarLabelPeriodoVentas() {
         const d1 = parseLocalDate(inicio);
         const d2 = parseLocalDate(fin);
         const meses = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
-        el.innerText = `Semana del ${d1.getDate()} ${meses[d1.getMonth()]} al ${d2.getDate()} ${meses[d2.getMonth()]} ${d2.getFullYear()}`;
+        const texto = `Semana del ${d1.getDate()} ${meses[d1.getMonth()]} al ${d2.getDate()} ${meses[d2.getMonth()]} ${d2.getFullYear()}`;
+        el.innerText = texto;
+        const badgeSemana = document.getElementById('prod_label_periodo_semana');
+        if (badgeSemana) badgeSemana.innerText = texto;
     } else if (periodo.tipo === 'mes') {
         el.innerText = obtenerTextoMesEs(periodo.desde);
     } else {
@@ -3832,8 +3835,29 @@ function actualizarLabelPeriodoVentas() {
 function seleccionarPeriodoVentas(tipo) {
     const rango = obtenerRangoPeriodoVentas({ tipo: tipo });
     AppState.productoPeriodo = { tipo: rango.tipo, desde: rango.desde, hasta: rango.hasta };
+
+    const btnDia = document.getElementById('prod_btn_vista_dia');
+    const btnSem = document.getElementById('prod_btn_vista_semana');
+    const btnMes = document.getElementById('prod_btn_vista_mes');
+    if (btnDia) btnDia.classList.toggle('active', tipo === 'dia');
+    if (btnSem) btnSem.classList.toggle('active', tipo === 'semana');
+    if (btnMes) btnMes.classList.toggle('active', tipo === 'mes');
+
+    const wrapDia = document.getElementById('wrapper_nav_dia_ventas');
+    const wrapSem = document.getElementById('wrapper_nav_semana_ventas');
+    const wrapMes = document.getElementById('wrapper_nav_mes_ventas');
+    if (wrapDia) wrapDia.classList.toggle('d-none', tipo !== 'dia');
+    if (wrapSem) wrapSem.classList.toggle('d-none', tipo !== 'semana');
+    if (wrapMes) wrapMes.classList.toggle('d-none', tipo !== 'mes');
+
     const inputFecha = document.getElementById('prod_fecha_ventas');
     if (inputFecha) inputFecha.value = rango.hasta;
+    if (tipo === 'mes') {
+        const d = parseLocalDate(rango.desde);
+        const inputMes = document.getElementById('prod_mes_selector');
+        if (inputMes) inputMes.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+    }
+
     actualizarLabelPeriodoVentas();
     cargarVentasProductos();
 }
@@ -3865,6 +3889,22 @@ function cambiarPeriodoVentas(delta) {
         if (inputFecha) inputFecha.value = formatDateISO(ultimo);
     }
 
+    actualizarLabelPeriodoVentas();
+    cargarVentasProductos();
+}
+
+function onCambiarMesVentas(value) {
+    if (!value) {
+        seleccionarPeriodoVentas('dia');
+        return;
+    }
+    const [y, m] = value.split('-').map(Number);
+    const d = new Date(y, (m || 1) - 1, 1);
+    const primer = new Date(d.getFullYear(), d.getMonth(), 1);
+    const ultimo = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+    AppState.productoPeriodo = { tipo: 'mes', desde: formatDateISO(primer), hasta: formatDateISO(ultimo) };
+    const inputMes = document.getElementById('prod_mes_selector');
+    if (inputMes) inputMes.value = value;
     actualizarLabelPeriodoVentas();
     cargarVentasProductos();
 }
