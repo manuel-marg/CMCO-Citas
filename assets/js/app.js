@@ -3925,9 +3925,12 @@ function toggleFiltroPeriodoVentas() {
     el.classList.toggle('d-none');
 }
 
+let ventasProductosCache = [];
+
 function renderizarVentasProductos(data) {
     const tbody = document.getElementById('tbody_ventas_productos');
     const ventas = Array.isArray(data.ventas) ? data.ventas : [];
+    ventasProductosCache = ventas;
     const totales = data.totales || {};
 
     if (tbody) {
@@ -3936,7 +3939,6 @@ function renderizarVentasProductos(data) {
         } else {
             let html = '';
             ventas.forEach(v => {
-                const anulada = parseInt(v.anulada || 0, 10) === 1;
                 const totalUsd = parseFloat(v.total_usd || 0);
                 const totalBs = parseFloat(v.total_bs || 0);
                 const cantidad = parseInt(v.cantidad || 0, 10);
@@ -3944,22 +3946,18 @@ function renderizarVentasProductos(data) {
                 const fechaFmt = v.fecha ? new Date(v.fecha + 'T00:00:00').toLocaleDateString('es-VE') : '-';
 
                 html += `
-                    <tr class="${anulada ? 'table-secondary text-decoration-line-through opacity-75' : ''}">
+                    <tr>
                         <td class="small">${fechaFmt}</td>
-                        <td class="text-start ps-3 fw-bold ${anulada ? 'text-muted' : 'text-dark'}">${escaparHtmlProducto(v.producto_nombre)}</td>
+                        <td class="text-start ps-3 fw-bold text-dark">${escaparHtmlProducto(v.producto_nombre)}</td>
                         <td>${cantidad}</td>
                         <td>$${parseFloat(v.precio_unitario_usd || 0).toFixed(2)}</td>
                         <td class="fw-bold text-success">$${totalUsd.toFixed(2)}</td>
                         <td class="fw-bold">${formatearMontoBs(totalBs)}</td>
-                        <td><span class="badge bg-light text-dark border">${escaparHtmlProducto(formas)}</span>${anulada ? '<div class="small text-danger mt-1">Anulada</div>' : ''}</td>
+                        <td><span class="badge bg-light text-dark border">${escaparHtmlProducto(formas)}</span></td>
                         <td class="no-print">
-                            ${anulada
-                                ? '<span class="badge bg-secondary">Anulada</span>'
-                                : `<div class="d-flex gap-2 justify-content-center">
-                                    <button class="btn btn-sm btn-outline-danger py-0 px-2" title="Anular venta (devuelve stock)" onclick="anularVentaProducto(${v.id})"><i class="bi bi-x-circle"></i> Anular</button>
-                                    <button class="btn btn-sm btn-outline-secondary py-0 px-2" title="Eliminar venta definitivamente" onclick="eliminarVentaProducto(${v.id})"><i class="bi bi-trash"></i> Eliminar</button>
-                                </div>`
-                            }
+                            <div class="d-flex gap-2 justify-content-center">
+                                <button class="btn btn-sm btn-outline-danger py-0 px-2" title="Eliminar venta definitivamente (devuelve stock)" onclick="eliminarVentaProducto(${v.id})"><i class="bi bi-trash"></i> Eliminar</button>
+                            </div>
                         </td>
                     </tr>
                 `;
@@ -4179,32 +4177,119 @@ async function guardarVentaProducto(event) {
     }
 }
 
-async function anularVentaProducto(id) {
-    if (!confirm('¿Desea anular esta venta? Las unidades volverán al stock del producto.')) {
-        return;
-    }
+function confirmarAccion({ titulo = '¿Está seguro?', mensaje = '', cuerpoHtml = '', textoBoton = 'Sí, continuar' } = {}) {
+    return new Promise((resolve) => {
+        const modalEl = document.getElementById('modalConfirmarAccion');
+        const btnConfirmar = document.getElementById('modalConfirmarAccionBoton');
+        const lblTitulo = document.getElementById('modalConfirmarAccionLabel');
+        const txtMensaje = document.getElementById('modalConfirmarAccionMensaje');
+        const modal = bootstrap.Modal.getInstance(modalEl) || new bootstrap.Modal(modalEl);
 
-    try {
-        const res = await fetch('api/ventas_productos.php', {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ action: 'anular', id: id, motivo: 'Anulación manual desde el módulo Productos' })
-        });
-        const json = await res.json();
+        const limpiarListeners = () => {
+            if (btnConfirmar) {
+                btnConfirmar.removeEventListener('click', onConfirmar);
+            }
+            if (modalEl) {
+                modalEl.removeEventListener('hidden.bs.modal', onCerrar);
+            }
+        };
 
-        if (json.success) {
-            mostrarToast(json.message || 'Venta anulada y stock restituido');
-            await cargarProductos();
-        } else {
-            mostrarToast(json.message || 'No se pudo anular la venta', 'danger');
+        const onConfirmar = () => {
+            limpiarListeners();
+            modal.hide();
+            resolve(true);
+        };
+
+        const onCerrar = () => {
+            limpiarListeners();
+            resolve(false);
+        };
+
+        if (btnConfirmar) {
+            btnConfirmar.removeEventListener('click', onConfirmar);
+            btnConfirmar.addEventListener('click', onConfirmar);
         }
-    } catch (e) {
-        mostrarToast('Error de comunicación al anular la venta', 'danger');
-    }
+        if (modalEl) {
+            modalEl.removeEventListener('hidden.bs.modal', onCerrar);
+            modalEl.addEventListener('hidden.bs.modal', onCerrar);
+        }
+
+        if (lblTitulo) lblTitulo.innerHTML = `<i class="bi bi-trash3 me-1"></i> ${escaparHtmlProducto(titulo)}`;
+        if (txtMensaje) {
+            if (cuerpoHtml) {
+                txtMensaje.innerHTML = cuerpoHtml;
+            } else {
+                txtMensaje.textContent = mensaje;
+            }
+        }
+        if (btnConfirmar) btnConfirmar.innerText = textoBoton;
+
+        modal.show();
+    });
 }
 
 async function eliminarVentaProducto(id) {
-    if (!confirm(`¿Desea eliminar definitivamente la venta #${id}?\n\nEl registro de la venta y sus pagos se borrarán del sistema. Si la venta estaba activa, el stock será devuelto al inventario.`)) {
+    const venta = ventasProductosCache.find(v => parseInt(v.id, 10) === parseInt(id, 10));
+    let cuerpoHtml = '';
+    let mensaje = `Se eliminará definitivamente la venta #${id} junto con sus pagos registrados.`;
+
+    if (venta) {
+        const fechaFmt = venta.fecha ? new Date(venta.fecha + 'T00:00:00').toLocaleDateString('es-VE') : '-';
+        const cantidad = parseInt(venta.cantidad || 0, 10);
+        const precioUnitario = parseFloat(venta.precio_unitario_usd || 0).toFixed(2);
+        const totalUsd = parseFloat(venta.total_usd || 0).toFixed(2);
+        const totalBs = formatearMontoBs(parseFloat(venta.total_bs || 0));
+        const formasRaw = (venta.formas_pago || '-').toString();
+        const badgesFormas = formasRaw
+            .split(' + ')
+            .map(f => f.trim())
+            .filter(Boolean)
+            .map(f => `<span class="badge bg-light text-dark border me-1">${escaparHtmlProducto(f)}</span>`)
+            .join('') || '<span class="badge bg-light text-dark border">-</span>';
+
+        cuerpoHtml = `
+            <div class="text-start">
+                <p class="small text-muted mb-2">Se eliminará la siguiente venta:</p>
+                <div class="border rounded-3 bg-light p-3">
+                    <div class="d-flex justify-content-between align-items-start gap-2 mb-2">
+                        <span class="fw-bold text-dark">
+                            <i class="bi bi-box-seam text-primary me-1"></i> ${escaparHtmlProducto(venta.producto_nombre || '')}
+                        </span>
+                        <span class="badge bg-secondary flex-shrink-0">Venta #${parseInt(venta.id, 10)}</span>
+                    </div>
+                    <div class="small mb-1">
+                        <i class="bi bi-calendar3 text-muted me-1"></i>
+                        <span class="text-muted">Fecha:</span> ${escaparHtmlProducto(fechaFmt)}
+                    </div>
+                    <div class="small mb-1">
+                        <i class="bi bi-hash text-muted me-1"></i>
+                        <span class="text-muted">Cantidad:</span> ${cantidad} × $${precioUnitario}
+                    </div>
+                    <div class="small mb-2">
+                        <i class="bi bi-cash-coin text-success me-1"></i>
+                        <span class="text-muted">Total:</span>
+                        <span class="fw-bold text-success fs-6">$${totalUsd}</span>
+                        <span class="text-muted">·</span>
+                        <span class="fw-bold">${totalBs}</span>
+                    </div>
+                    <div class="small">
+                        <i class="bi bi-wallet2 text-muted me-1"></i>
+                        <span class="text-muted">Forma(s) de pago:</span>
+                        ${badgesFormas}
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
+    const confirmado = await confirmarAccion({
+        titulo: 'Eliminar venta',
+        mensaje,
+        cuerpoHtml,
+        textoBoton: 'Sí, eliminar'
+    });
+
+    if (!confirmado) {
         return;
     }
 

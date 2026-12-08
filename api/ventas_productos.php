@@ -4,9 +4,9 @@
  * Centro Médico Comunitario OscaryAnny (CMCO / ADH)
  *
  * - GET:   lista ventas por fecha o rango, con totales.
- * - POST:  registra una venta (descuenta stock) o anula una venta (devuelve stock).
- * - PATCH: anula una venta indicando motivo.
+ * - POST:  registra una venta (descuenta stock).
  * - DELETE: elimina definitivamente una venta (borrado de registro + pagos, ajuste de stock si estaba activa).
+ * - PATCH: no soportado (las ventas ya no se anulan, solo se eliminan).
  */
 
 declare(strict_types=1);
@@ -107,14 +107,17 @@ if ($method === 'GET') {
 }
 
 // -------------------------------------------------------------------------
-// POST / PATCH: Registrar o anular venta
+// POST: Registrar venta / DELETE: Eliminar definitivamente venta
 // -------------------------------------------------------------------------
-if ($method === 'POST' || $method === 'PATCH' || $method === 'DELETE') {
+if ($method === 'POST' || $method === 'DELETE') {
     $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
     $action = trim($input['action'] ?? '');
 
     // Eliminación definitiva de una venta (borrado del registro + pagos, con ajuste de stock si estaba activa)
-    if ($action === 'eliminar') {
+    if ($method === 'DELETE') {
+        if ($action !== 'eliminar') {
+            sendJsonResponse(false, null, 'Acción no válida', 400);
+        }
         $ventaId = (int)($input['id'] ?? ($_GET['id'] ?? 0));
 
         if ($ventaId <= 0) {
@@ -153,69 +156,6 @@ if ($method === 'POST' || $method === 'PATCH' || $method === 'DELETE') {
                 $pdo->rollBack();
             }
             sendJsonResponse(false, null, 'Error al eliminar la venta: ' . $e->getMessage(), 500);
-        }
-    }
-
-    // Anulación de venta
-    if ($method === 'PATCH' || $method === 'DELETE' || $action === 'anular') {
-        $ventaId = (int)($input['id'] ?? ($_GET['id'] ?? 0));
-        $motivo = trim($input['motivo'] ?? '') ?: null;
-
-        if ($ventaId <= 0) {
-            sendJsonResponse(false, null, 'ID de venta no válido', 400);
-        }
-
-        $pdo->beginTransaction();
-        try {
-            $stmt = $pdo->prepare("SELECT * FROM ventas_productos WHERE id = :id FOR UPDATE");
-            $stmt->execute([':id' => $ventaId]);
-            $venta = $stmt->fetch();
-
-            if (!$venta) {
-                $pdo->rollBack();
-                sendJsonResponse(false, null, 'La venta indicada no existe', 404);
-            }
-
-            if ((int)$venta['anulada'] === 1) {
-                $pdo->rollBack();
-                sendJsonResponse(false, null, 'La venta ya se encuentra anulada', 400);
-            }
-
-            $upVenta = $pdo->prepare("
-                UPDATE ventas_productos
-                SET anulada = 1, motivo_anulacion = :motivo
-                WHERE id = :id
-            ");
-            $upVenta->execute([':motivo' => $motivo, ':id' => $ventaId]);
-
-            $stockRestante = null;
-            if (!empty($venta['producto_id'])) {
-                $upStock = $pdo->prepare("
-                    UPDATE productos
-                    SET stock = stock + :cantidad
-                    WHERE id = :pid
-                ");
-                $upStock->execute([
-                    ':cantidad' => (int)$venta['cantidad'],
-                    ':pid' => (int)$venta['producto_id']
-                ]);
-
-                $stStock = $pdo->prepare("SELECT stock FROM productos WHERE id = :pid");
-                $stStock->execute([':pid' => (int)$venta['producto_id']]);
-                $stockRestante = (int)$stStock->fetchColumn();
-            }
-
-            $pdo->commit();
-
-            sendJsonResponse(true, [
-                'id' => $ventaId,
-                'stock_restante' => $stockRestante
-            ], 'Venta anulada y stock restituido correctamente');
-        } catch (Exception $e) {
-            if ($pdo->inTransaction()) {
-                $pdo->rollBack();
-            }
-            sendJsonResponse(false, null, 'Error al anular la venta: ' . $e->getMessage(), 500);
         }
     }
 
@@ -364,6 +304,11 @@ if ($method === 'POST' || $method === 'PATCH' || $method === 'DELETE') {
         }
         sendJsonResponse(false, null, 'Error al registrar la venta: ' . $e->getMessage(), 500);
     }
+}
+
+// PATCH ya no se utiliza para anulaciones de ventas
+if ($method === 'PATCH') {
+    sendJsonResponse(false, null, 'Acción no válida', 400);
 }
 
 sendJsonResponse(false, null, 'Método no permitido', 405);

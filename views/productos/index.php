@@ -132,7 +132,7 @@
                     </div>
                 </div>
                 <div class="card-footer bg-white py-1 px-3 text-muted small" style="font-size: 0.72rem;">
-                    <i class="bi bi-info-circle me-1"></i> Las ventas anuladas se muestran en gris, no suman a los totales y devuelven las unidades al inventario.
+                    <i class="bi bi-info-circle me-1"></i> Al eliminar una venta, el registro y sus pagos se borran definitivamente y las unidades regresan al inventario.
                 </div>
             </div>
         </div>
