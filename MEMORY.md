@@ -200,3 +200,32 @@ Para facilitar la instalación y migración del sistema en cualquier servidor o 
     2. **Paleta del Sistema Anterior:** 18 colores exactos extraídos de la regla de validación de Google Sheets (Dra. Rosanny García `#e6e6e6`, Dra. Maribel Guilarte `#ffcbc1`, Dra. Ma.Auxiliadora Aguilera `#ffe699`, Dr. Jorge Valeri `#d0edb7`, Dra. Conchita Sánchez `#e6cbf4`, Dr. Carlos Eduardo Márquez `#3c3c3c`, Odo. Geraldine Cabrera `#b90602`, Dra. Evelyn Tranchino `#175b68`, Laboratorio `#0f714a`, etc.).
     3. **Paleta de Colores Adicionales:** 16 colores modernos y contrastados para nuevos profesionales.
 * **Retroalimentación en Agendamiento y Detalle:** Al seleccionar un doctor en el modal de Agendar Cita (`#agendar_medico_id`) o en el modal de Detalle/Edición (`#det_medico_id`), se visualiza instantáneamente una pastilla con el color del médico para confirmación visual inmediata.
+
+---
+
+## 12. Módulo de Productos, Stock y Ventas (100% Centro ADH)
+* **Alcance:** Catálogo de productos del centro (maní, velas, etc.) con CRUD, control de inventario y registro de ventas por fecha. Módulo independiente de la agenda y de los honorarios por médico.
+* **Regla Financiera Clave:** Los ingresos por venta de productos pertenecen **100% al Centro ADH**. No otorgan porcentaje al médico ni modifican las columnas `Monto ADH` / `Monto Médico` de la liquidación por especialista. Se informan como un bloque separado en Honorarios y en el Balance Consolidado.
+* **Tablas:**
+  * `productos`: nombre único, descripción, `precio_usd` y `costo_usd` (`DECIMAL(10,2)`), `stock`, `stock_minimo`, `activo`.
+  * `ventas_productos`: guarda `producto_nombre` como **snapshot histórico** (renombrar o eliminar un producto no altera reportes pasados), cantidad, precio unitario, total, fecha, tasa BCV aplicada, `anulada`, motivo y nota.
+  * `pagos_ventas`: espejo de `pagos_citas` para soportar **pago simple o mixto** (`numero_pago` 1 y 2) con monto USD, monto Bs, tasa y referencia.
+* **Stock Automático:**
+  * Al registrar una venta se valida y descuenta stock dentro de una transacción con `SELECT ... FOR UPDATE`; si no alcanza, la venta se rechaza con mensaje claro.
+  * Al anular una venta, las unidades **se devuelven** al stock y la venta queda con `anulada = 1` (nunca se borra físicamente).
+  * Editar una venta no está permitido: se anula y se registra de nuevo para conservar trazabilidad.
+  * Eliminar un producto con ventas lo **desactiva** (`activo = 0`); solo se borra si nunca tuvo ventas.
+* **Estados de Stock en el Catálogo:** `Disponible` (verde), `Bajo mínimo` (amarillo, `stock <= stock_minimo`) y `Agotado` (rojo, `stock <= 0`).
+* **Navegación en Dos Submódulos:** El navbar muestra **Productos** como menú desplegable con:
+  * **Ventas:** fecha de trabajo, registro de ventas (pago simple o mixto), listado y anulación del día.
+  * **Inventario:** catálogo, búsqueda, alta/edición de productos, precios, costos, stock y estado.
+  * Dentro de la vista también hay pestañas equivalentes. El submódulo activo se conserva en `AppState.productosVista` y el título de impresión cambia según la vista.
+* **API:**
+  * `api/productos.php`: GET catálogo (con métricas de stock), POST crear/editar, POST `action=eliminar` (borra o desactiva según historial).
+  * `api/ventas_productos.php`: GET por fecha o rango con totales, POST registrar venta (transacción + descuento de stock + 1 o 2 pagos), PATCH/DELETE anular con devolución de stock.
+* **Integración en Reportes:**
+  * `api/liquidacion.php` agrega la clave `ventas_productos` (`cantidad`, `unidades`, `total_usd`, `total_bs`, `detalle`) sin tocar la matemática por médico.
+  * `api/liquidacion_pdf.php`: nueva Sección 3 "Ventas de Productos" y filas de balance `Ventas de Productos (100% Centro)` y `TOTAL INGRESOS CENTRO (ADH + Productos)`.
+  * `api/reporte_semanal_pdf.php`: los productos se suman en la Sección 1.b (por método de pago), en el consolidado por moneda (Sección 2) y en la nueva Sección 4 de detalle semanal.
+* **Defensa ante migración pendiente:** todas las consultas de productos están envueltas en `try/catch`; si las tablas no existen, los reportes devuelven 0 y la aplicación sigue operando con normalidad.
+* **Migración:** `database/updates/003_productos_ventas.sql` (idempotente), aplicada por `database/actualizar_bd.php` y registrada en `sistema_migraciones`. Las mismas tablas están en `database/schema.sql` para instalaciones nuevas.

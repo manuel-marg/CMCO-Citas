@@ -145,6 +145,49 @@ foreach ($liquidaciones as $l) {
 }
 
 // =========================================================================
+// 1.b CONSULTA SQL: VENTAS DE PRODUCTOS DEL PERÍODO (100% Centro ADH)
+// =========================================================================
+$ventasProductosPdf = [];
+$totalVentasProdUsd = 0.0;
+$totalVentasProdBs = 0.0;
+$unidadesVentasProd = 0;
+
+try {
+    $stmtVentasProd = $pdo->prepare("
+        SELECT
+            v.id,
+            v.producto_nombre,
+            v.cantidad,
+            v.precio_unitario_usd,
+            v.total_usd,
+            v.fecha,
+            v.tasa_bcv_aplicada,
+            (SELECT COALESCE(SUM(pv.monto_bs), 0) FROM pagos_ventas pv WHERE pv.venta_id = v.id) AS total_bs,
+            (SELECT GROUP_CONCAT(pv.forma_pago ORDER BY pv.numero_pago ASC SEPARATOR ' + ') FROM pagos_ventas pv WHERE pv.venta_id = v.id) AS formas_pago
+        FROM ventas_productos v
+        WHERE v.fecha BETWEEN :fini AND :ffin
+          AND v.anulada = 0
+        ORDER BY v.fecha ASC, v.id ASC
+    ");
+    $stmtVentasProd->execute([':fini' => $fecha_inicio, ':ffin' => $fecha_fin]);
+    $ventasProductosPdf = $stmtVentasProd->fetchAll(PDO::FETCH_ASSOC);
+
+    foreach ($ventasProductosPdf as $vp) {
+        $totalVentasProdUsd += (float)$vp['total_usd'];
+        $totalVentasProdBs  += (float)($vp['total_bs'] ?? 0.0) > 0
+            ? (float)$vp['total_bs']
+            : ((float)$vp['total_usd'] * (float)($vp['tasa_bcv_aplicada'] ?? 0.0));
+        $unidadesVentasProd += (int)$vp['cantidad'];
+    }
+} catch (PDOException $e) {
+    // Migración de productos pendiente: el PDF de honorarios se genera igual.
+    $ventasProductosPdf = [];
+    $totalVentasProdUsd = 0.0;
+    $totalVentasProdBs = 0.0;
+    $unidadesVentasProd = 0;
+}
+
+// =========================================================================
 // 2. CONSULTAS SQL: AUDITORÍA DE BENEFICIOS Y EXONERACIONES
 // =========================================================================
 
@@ -824,8 +867,90 @@ $pdf->setTablaEnCurso('');
 $pdf->Ln(4.0);
 
 // =========================================================================
-// 3. BALANCE Y CONCILIACIÓN CONSOLIDADA GENERAL
+// SECCIÓN 3: VENTAS DE PRODUCTOS (100% CENTRO ADH)
 // =========================================================================
+$pdf->imprimirTituloSeccion('SECCIÓN 3: VENTAS DE PRODUCTOS (100% CENTRO ADH)');
+
+$pdf->SetFont('Arial', '', 8);
+$pdf->SetTextColor(100, 100, 100);
+$pdf->Cell(259.4, 4.5, pdfTxt('Ventas registradas en el período. Estos ingresos pertenecen 100% al Centro ADH y no modifican los honorarios por médico.'), 0, 1, 'L');
+$pdf->Ln(1.5);
+
+// Cabecera de la tabla de productos (Suma de anchos: 259.4 mm)
+$pdf->SetFont('Arial', 'B', 8.2);
+$pdf->SetFillColor(79, 144, 165);
+$pdf->SetTextColor(255, 255, 255);
+$pdf->SetDrawColor(56, 115, 135);
+$pdf->SetLineWidth(0.3);
+$pdf->Cell(24.0, 6.8, pdfTxt('Fecha'), 1, 0, 'C', true);
+$pdf->Cell(84.0, 6.8, pdfTxt('  Producto'), 1, 0, 'L', true);
+$pdf->Cell(20.0, 6.8, pdfTxt('Cant.'), 1, 0, 'C', true);
+$pdf->Cell(32.0, 6.8, pdfTxt('P. Unit. ($)  '), 1, 0, 'R', true);
+$pdf->Cell(32.0, 6.8, pdfTxt('Total ($)  '), 1, 0, 'R', true);
+$pdf->Cell(36.0, 6.8, pdfTxt('Total (Bs.)  '), 1, 0, 'R', true);
+$pdf->Cell(31.4, 6.8, pdfTxt('Formas de Pago'), 1, 1, 'C', true);
+
+$pdf->SetDrawColor(226, 232, 240);
+$pdf->SetLineWidth(0.2);
+
+if (empty($ventasProductosPdf)) {
+    $pdf->SetFont('Arial', 'I', 8.2);
+    $pdf->SetTextColor(108, 117, 125);
+    $pdf->Cell(259.4, 6.5, pdfTxt('No se registraron ventas de productos en este período.'), 1, 1, 'C');
+} else {
+    $fill = false;
+    foreach ($ventasProductosPdf as $vp) {
+        $pdf->asegurarEspacio(6.5);
+        $pdf->SetFillColor($fill ? 248 : 255, $fill ? 249 : 255, $fill ? 250 : 255);
+
+        $totalUsdVenta = (float)$vp['total_usd'];
+        $totalBsVenta = (float)($vp['total_bs'] ?? 0.0) > 0
+            ? (float)$vp['total_bs']
+            : ($totalUsdVenta * (float)($vp['tasa_bcv_aplicada'] ?? 0.0));
+
+        $pdf->SetFont('Arial', '', 7.8);
+        $pdf->SetTextColor(70, 70, 70);
+        $pdf->Cell(24.0, 6.2, formatearFechaPdf($vp['fecha']), 1, 0, 'C', true);
+
+        $pdf->SetFont('Arial', 'B', 8);
+        $pdf->SetTextColor(29, 67, 83);
+        $pdf->Cell(84.0, 6.2, pdfTxt(' ' . $vp['producto_nombre']), 1, 0, 'L', true);
+
+        $pdf->SetFont('Arial', '', 8);
+        $pdf->SetTextColor(33, 37, 41);
+        $pdf->Cell(20.0, 6.2, (string)(int)$vp['cantidad'], 1, 0, 'C', true);
+        $pdf->Cell(32.0, 6.2, '$ ' . number_format((float)$vp['precio_unitario_usd'], 2, '.', ',') . '  ', 1, 0, 'R', true);
+
+        $pdf->SetFont('Arial', 'B', 8);
+        $pdf->SetTextColor(25, 135, 84);
+        $pdf->Cell(32.0, 6.2, '$ ' . number_format($totalUsdVenta, 2, '.', ',') . '  ', 1, 0, 'R', true);
+
+        $pdf->SetTextColor(33, 37, 41);
+        $pdf->Cell(36.0, 6.2, number_format($totalBsVenta, 2, ',', '.') . ' Bs.  ', 1, 0, 'R', true);
+
+        $pdf->SetFont('Arial', '', 7.3);
+        $pdf->SetTextColor(90, 95, 100);
+        $pdf->Cell(31.4, 6.2, pdfTxt($vp['formas_pago'] ?: '-'), 1, 1, 'C', true);
+
+        $fill = !$fill;
+    }
+
+    // Fila de totales de productos
+    $pdf->SetFont('Arial', 'B', 8.2);
+    $pdf->SetFillColor(235, 244, 248);
+    $pdf->SetTextColor(29, 67, 83);
+    $pdf->SetDrawColor(180, 205, 215);
+    $pdf->SetLineWidth(0.3);
+    $pdf->Cell(128.0, 6.8, pdfTxt('  TOTAL VENTAS DE PRODUCTOS (' . $unidadesVentasProd . ' unidades):'), 1, 0, 'L', true);
+    $pdf->Cell(32.0, 6.8, '', 1, 0, 'C', true);
+    $pdf->SetTextColor(25, 135, 84);
+    $pdf->Cell(32.0, 6.8, '$ ' . number_format($totalVentasProdUsd, 2, '.', ',') . '  ', 1, 0, 'R', true);
+    $pdf->SetTextColor(33, 37, 41);
+    $pdf->Cell(36.0, 6.8, number_format($totalVentasProdBs, 2, ',', '.') . ' Bs.  ', 1, 0, 'R', true);
+    $pdf->Cell(31.4, 6.8, '', 1, 1, 'C', true);
+}
+
+$pdf->Ln(5.0);
 $totalBeneficiosConsultas = count($empleados) + count($familiares) + count($participantes) + count($exonerados);
 $totalBeneficiosMonto = $totalEmp + $totalFamBase + $totalPart + $totalExon;
 
@@ -924,6 +1049,21 @@ $pdf->Cell(44.7, 7.0, $totalBeneficiosConsultas . ' Citas ($' . number_format($t
 
 $pdf->Cell(85.0, 7.0, pdfTxt('  TOTAL BRUTO DECLARADO:'), 1, 0, 'L', true);
 $pdf->Cell(44.7, 7.0, '$ ' . number_format($totales['total_bruto'], 2) . '  ', 1, 1, 'R', true);
+
+// Fila de productos e ingresos totales del centro (ADH + Productos)
+$pdf->SetFont('Arial', 'B', 8.2);
+$pdf->SetFillColor(255, 255, 255);
+$pdf->SetTextColor(29, 67, 83);
+$pdf->SetDrawColor(226, 232, 240);
+$pdf->SetLineWidth(0.2);
+$pdf->Cell(85.0, 6.2, pdfTxt('  Ventas de Productos (100% Centro):'), 1, 0, 'L', true);
+$pdf->SetTextColor(25, 135, 84);
+$pdf->Cell(44.7, 6.2, pdfTxt(count($ventasProductosPdf) . ' ventas  ($' . number_format($totalVentasProdUsd, 2) . ')'), 1, 0, 'R', true);
+
+$pdf->SetTextColor(29, 67, 83);
+$pdf->Cell(85.0, 6.2, pdfTxt('  TOTAL INGRESOS CENTRO (ADH + Productos):'), 1, 0, 'L', true);
+$pdf->SetTextColor(29, 67, 83);
+$pdf->Cell(44.7, 6.2, '$ ' . number_format($totales['monto_adh'] + $totalVentasProdUsd, 2) . '  ', 1, 1, 'R', true);
 
 // Limpiar buffer de salida si hubiese algo previo
 if (ob_get_length()) {

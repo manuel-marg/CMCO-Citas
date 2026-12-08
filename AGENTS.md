@@ -39,6 +39,15 @@ Este archivo contiene las directrices fijas, arquitectura técnica, estilo de c�
   C:\xampp\mysql\bin\mysql.exe -u root cmco_citas_db
   ```
 
+### Pruebas y Consultas Directas a la Base de Datos
+* **El agente puede usar directamente `C:\xampp\mysql\bin\mysql.exe`** para ejecutar consultas de verificación o pruebas sobre `cmco_citas_db` (conteos, estructura de tablas, integridad de citas/pagos, validar fórmulas de liquidación, reproducir un bug con datos reales, etc.).
+* Antes de consultar, verificar que el servicio MySQL esté activo con `Get-Process mysqld -ErrorAction SilentlyContinue`; si no lo está, iniciarlo desde el Panel de Control de XAMPP.
+* Usar siempre `--default-character-set=utf8mb4` al ejecutar scripts o consultas con tildes/ñ para evitar corrupción de nombres:
+  ```powershell
+  C:\xampp\mysql\bin\mysql.exe -u root --default-character-set=utf8mb4 cmco_citas_db -e "SELECT COUNT(*) AS total FROM pacientes;"
+  ```
+* Las pruebas deben ser **de solo lectura** por defecto. Cualquier `INSERT`, `UPDATE`, `DELETE` o cambio de esquema sobre datos reales requiere respaldo previo (`mysqldump`) y confirmación del usuario.
+
 ---
 
 ## 4. Estructura de Directorios del Proyecto
@@ -74,12 +83,16 @@ c:\xampp\htdocs\CMCO-Citas\
 │   │   └── index.php          # Reporte de honorarios médicos (Cálculo AE-AL)
 │   ├── beneficios/
 │   │   └── index.php          # Reporte de Empleados, Familiares y Participantes (BA-BN)
-│   └── pacientes/
-│       └── index.php          # Directorio y ficha del paciente
+│   ├── pacientes/
+│   │   └── index.php          # Directorio y ficha del paciente
+│   └── productos/
+│       └── index.php          # Catálogo, stock y ventas de productos
 ├── api/                       # Endpoints AJAX que devuelven JSON
 │   ├── citas.php
 │   ├── pacientes.php
 │   ├── pagos.php
+│   ├── productos.php           # CRUD del catálogo con control de stock
+│   ├── ventas_productos.php    # Registro/anulación de ventas (pago simple o mixto)
 │   └── bcv.php
 ├── database/
 │   ├── schema.sql             # Estructura DDL completa
@@ -121,3 +134,13 @@ c:\xampp\htdocs\CMCO-Citas\
 * **Idioma:** Responder y documentar siempre en **Español**.
 * **Precisión Médica y Financiera:** En liquidaciones y cobros, nunca asumir porcentajes sin validar las fórmulas de negocio establecidas en `MEMORY.md`.
 * **Preservación:** No modificar archivos fuera del alcance sin notificar al usuario.
+
+---
+
+## 7. Pruebas de la Interfaz Web (Navegador Real)
+* **Regla obligatoria:** Toda prueba funcional de la interfaz (agenda, modales de agendar/editar/cambiar estado/cobrar, liquidación, beneficios, pacientes, médicos) debe realizarse **controlando el Chrome real del usuario** a través de la extensión **`browse`** (MCP `browse`), para aprovechar su sesión, extensiones y configuración real del navegador.
+* **No usar** el MCP `chrome-devtools` ni el navegador interno de OpenCode para pruebas de interfaz, salvo autorización expresa del usuario o cuando la extensión `browse` no esté disponible.
+* **Verificación previa:** consultar el estado con `browse.status`. Si la extensión aparece como `paired-offline`, solicitar al usuario que abra Chrome y active la extensión `browse` antes de continuar; no intentar pruebas a ciegas.
+* **URL de prueba:** `http://localhost/CMCO-Citas/` (Apache en puerto 80). Verificar antes que Apache y MySQL estén activos (ver [`skill-run-dev-server`](SKILLS.md#2-skill-run-dev-server)).
+* **Protocolo mínimo:** navegar → snapshot → revisar consola y red → interactuar con `click`/`fill`/`select` (usando refs del snapshot, sin `eval` cuando exista un control adecuado) → verificar el resultado con un snapshot nuevo → cerrar las pestañas abiertas al terminar.
+* **Regla de seguridad:** las pruebas deben ser de solo lectura o sobre datos de prueba. No crear, modificar, cobrar ni eliminar citas o pacientes reales sin respaldo y confirmación del usuario (ver [`skill-db-testing`](SKILLS.md#7-skill-db-testing) y [`skill-backup-restore`](SKILLS.md#5-skill-backup-restore)).

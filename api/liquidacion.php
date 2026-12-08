@@ -109,6 +109,62 @@ $stmtDeducLab = $pdo->prepare("
 $stmtDeducLab->execute([':fini' => $fecha_inicio, ':ffin' => $fecha_fin]);
 $deducciones_laboratorio = $stmtDeducLab->fetchAll();
 
+// Ventas de productos del período (100% Centro ADH; no afectan la liquidación por médico)
+$ventas_productos = [
+    'cantidad'  => 0,
+    'unidades'  => 0,
+    'total_usd' => 0.0,
+    'total_bs'  => 0.0,
+    'detalle'   => []
+];
+
+try {
+    $stmtVentasProd = $pdo->prepare("
+        SELECT
+            v.id,
+            v.producto_nombre,
+            v.cantidad,
+            v.precio_unitario_usd,
+            v.total_usd,
+            v.fecha,
+            v.tasa_bcv_aplicada,
+            (SELECT COALESCE(SUM(pv.monto_bs), 0) FROM pagos_ventas pv WHERE pv.venta_id = v.id) AS total_bs,
+            (SELECT GROUP_CONCAT(pv.forma_pago ORDER BY pv.numero_pago ASC SEPARATOR ' + ') FROM pagos_ventas pv WHERE pv.venta_id = v.id) AS formas_pago
+        FROM ventas_productos v
+        WHERE v.fecha BETWEEN :fini AND :ffin
+          AND v.anulada = 0
+        ORDER BY v.fecha ASC, v.id ASC
+    ");
+    $stmtVentasProd->execute([':fini' => $fecha_inicio, ':ffin' => $fecha_fin]);
+    $detalleVentasProd = $stmtVentasProd->fetchAll();
+
+    foreach ($detalleVentasProd as $vp) {
+        $totalUsd = (float)$vp['total_usd'];
+        $totalBsVenta = (float)($vp['total_bs'] ?? 0.0);
+        if ($totalBsVenta <= 0 && (float)($vp['tasa_bcv_aplicada'] ?? 0) > 0) {
+            $totalBsVenta = round($totalUsd * (float)$vp['tasa_bcv_aplicada'], 2);
+        }
+
+        $ventas_productos['cantidad']++;
+        $ventas_productos['unidades']  += (int)$vp['cantidad'];
+        $ventas_productos['total_usd'] += $totalUsd;
+        $ventas_productos['total_bs']  += $totalBsVenta;
+        $ventas_productos['detalle'][] = $vp;
+    }
+
+    $ventas_productos['total_usd'] = round($ventas_productos['total_usd'], 2);
+    $ventas_productos['total_bs']  = round($ventas_productos['total_bs'], 2);
+} catch (PDOException $e) {
+    // Si la migración de productos aún no se ha aplicado, el reporte sigue funcionando igual.
+    $ventas_productos = [
+        'cantidad'  => 0,
+        'unidades'  => 0,
+        'total_usd' => 0.0,
+        'total_bs'  => 0.0,
+        'detalle'   => []
+    ];
+}
+
 // Si se pide el detalle de citas de un médico específico
 $medico_id = isset($_GET['medico_id']) ? (int)$_GET['medico_id'] : 0;
 $citas_detalle = [];
@@ -132,5 +188,6 @@ sendJsonResponse(true, [
     'liquidaciones'           => $liquidaciones,
     'totales'                 => $totales,
     'deducciones_laboratorio' => $deducciones_laboratorio,
+    'ventas_productos'        => $ventas_productos,
     'citas_detalle'           => $citas_detalle
 ]);

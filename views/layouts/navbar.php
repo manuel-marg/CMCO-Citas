@@ -7,7 +7,7 @@
             </div>
             <div class="d-flex flex-column justify-content-center">
                 <span class="brand-text"><?= APP_NAME ?></span>
-                <small class="brand-subtitle text-white-50"><?= APP_ORG ?></small>
+                <small class="brand-subtitle text-white-50" title="<?= APP_ORG ?>">Centro Médico</small>
             </div>
         </a>
 
@@ -37,6 +37,23 @@
                     <a class="nav-link px-3" id="tab-pacientes" href="javascript:void(0)" onclick="showSection('pacientes')">
                         <i class="bi bi-people me-1"></i> Pacientes
                     </a>
+                </li>
+                <li class="nav-item dropdown">
+                    <a class="nav-link dropdown-toggle px-3" id="tab-productos" href="javascript:void(0)" role="button" data-bs-toggle="dropdown" aria-expanded="false">
+                        <i class="bi bi-bag-check me-1"></i> Productos
+                    </a>
+                    <ul class="dropdown-menu dropdown-menu-end shadow-sm">
+                        <li>
+                            <a class="dropdown-item fw-semibold" href="javascript:void(0)" onclick="mostrarProductosVista('ventas')">
+                                <i class="bi bi-cart3 text-success me-2"></i> Ventas
+                            </a>
+                        </li>
+                        <li>
+                            <a class="dropdown-item fw-semibold" href="javascript:void(0)" onclick="mostrarProductosVista('inventario')">
+                                <i class="bi bi-box-seam text-primary me-2"></i> Inventario
+                            </a>
+                        </li>
+                    </ul>
                 </li>
             </ul>
 

@@ -134,6 +134,80 @@ $stmtDetalle = $pdo->prepare($sqlDetalle);
 $stmtDetalle->execute([':fini' => $inicio, ':ffin' => $fin]);
 $pagosDetalle = $stmtDetalle->fetchAll(PDO::FETCH_ASSOC);
 
+// -------------------------------------------------------------------------
+// Ventas de productos de la semana (módulo Productos)
+// -------------------------------------------------------------------------
+$filasMetodosProductos = [];
+$ventasProductosDetalle = [];
+$totalesProductos = [
+    'transacciones' => 0,
+    'total_usd'     => 0.0,
+    'total_bs'      => 0.0,
+    'unidades'      => 0
+];
+
+try {
+    $sqlMetodosProd = "
+        SELECT
+            pv.forma_pago,
+            COUNT(pv.id) AS total_transacciones,
+            COALESCE(SUM(pv.monto_usd), 0) AS total_usd,
+            COALESCE(SUM(pv.monto_bs), 0) AS total_bs
+        FROM pagos_ventas pv
+        JOIN ventas_productos v ON pv.venta_id = v.id
+        WHERE v.fecha BETWEEN :fini AND :ffin
+          AND v.anulada = 0
+        GROUP BY pv.forma_pago
+        ORDER BY total_usd DESC
+    ";
+    $stmtMetodosProd = $pdo->prepare($sqlMetodosProd);
+    $stmtMetodosProd->execute([':fini' => $inicio, ':ffin' => $fin]);
+    $filasMetodosProductos = $stmtMetodosProd->fetchAll(PDO::FETCH_ASSOC);
+
+    $sqlDetalleProd = "
+        SELECT
+            v.fecha,
+            v.producto_nombre,
+            v.cantidad,
+            pv.forma_pago,
+            pv.monto_usd,
+            pv.monto_bs,
+            pv.referencia
+        FROM pagos_ventas pv
+        JOIN ventas_productos v ON pv.venta_id = v.id
+        WHERE v.fecha BETWEEN :fini AND :ffin
+          AND v.anulada = 0
+        ORDER BY v.fecha ASC, v.id ASC, pv.numero_pago ASC
+    ";
+    $stmtDetalleProd = $pdo->prepare($sqlDetalleProd);
+    $stmtDetalleProd->execute([':fini' => $inicio, ':ffin' => $fin]);
+    $ventasProductosDetalle = $stmtDetalleProd->fetchAll(PDO::FETCH_ASSOC);
+
+    foreach ($filasMetodosProductos as $fp) {
+        $totalesProductos['transacciones'] += (int)$fp['total_transacciones'];
+        $totalesProductos['total_usd'] += (float)$fp['total_usd'];
+        $totalesProductos['total_bs'] += (float)$fp['total_bs'];
+    }
+
+    $stmtUnidades = $pdo->prepare("
+        SELECT COALESCE(SUM(cantidad), 0)
+        FROM ventas_productos
+        WHERE fecha BETWEEN :fini AND :ffin AND anulada = 0
+    ");
+    $stmtUnidades->execute([':fini' => $inicio, ':ffin' => $fin]);
+    $totalesProductos['unidades'] = (int)$stmtUnidades->fetchColumn();
+} catch (PDOException $e) {
+    // Migración de productos pendiente: el reporte de citas sigue funcionando.
+    $filasMetodosProductos = [];
+    $ventasProductosDetalle = [];
+    $totalesProductos = [
+        'transacciones' => 0,
+        'total_usd'     => 0.0,
+        'total_bs'      => 0.0,
+        'unidades'      => 0
+    ];
+}
+
 // Totales Generales
 $granTotalTransacciones = 0;
 $granTotalUsd = 0.0;
@@ -146,14 +220,20 @@ $resumenMoneda = [
         'instrumentos'  => 'Punto / Pago Móvil / Tran. Bs',
         'transacciones' => 0,
         'total_bs'      => 0.0,
-        'total_usd'     => 0.0
+        'total_usd'     => 0.0,
+        'transacciones_prod' => 0,
+        'total_bs_prod'      => 0.0,
+        'total_usd_prod'     => 0.0
     ],
     'USD' => [
         'titulo'        => 'Pagos Recaudados en Dólares ($ USD)',
         'instrumentos'  => 'Efectivo $ / Tran. BNC $ / Zelle',
         'transacciones' => 0,
         'total_bs'      => 0.0,
-        'total_usd'     => 0.0
+        'total_usd'     => 0.0,
+        'transacciones_prod' => 0,
+        'total_bs_prod'      => 0.0,
+        'total_usd_prod'     => 0.0
     ]
 ];
 
@@ -170,6 +250,14 @@ foreach ($filasMetodos as $f) {
     $resumenMoneda[$tipoMoneda]['transacciones'] += $trans;
     $resumenMoneda[$tipoMoneda]['total_bs'] += $bs;
     $resumenMoneda[$tipoMoneda]['total_usd'] += $usd;
+}
+
+// Consolidar productos por tipo de moneda
+foreach ($filasMetodosProductos as $fp) {
+    $tipoMonedaProd = clasificarMonedaFormaPago($fp['forma_pago']);
+    $resumenMoneda[$tipoMonedaProd]['transacciones_prod'] += (int)$fp['total_transacciones'];
+    $resumenMoneda[$tipoMonedaProd]['total_bs_prod'] += (float)$fp['total_bs'];
+    $resumenMoneda[$tipoMonedaProd]['total_usd_prod'] += (float)$fp['total_usd'];
 }
 
 $tituloSemana = formatearRangoSemanaTexto($inicio, $fin);
@@ -324,6 +412,62 @@ if (empty($filasMetodos)) {
     }
 }
 
+// Subtabla: ventas de productos por método de pago
+if (!empty($filasMetodosProductos)) {
+    $pdf->Ln(5);
+    $pdf->SetFont('Arial', 'B', 9.5);
+    $pdf->SetTextColor(29, 67, 83);
+    $pdf->Cell(195, 5.5, pdfTxt('1.b VENTAS DE PRODUCTOS POR MÉTODO DE PAGO'), 0, 1, 'L');
+    $pdf->SetFont('Arial', '', 7.5);
+    $pdf->SetTextColor(100, 100, 100);
+    $pdf->Cell(195, 4, pdfTxt('Ingresos adicionales del módulo Productos (no forman parte de los honorarios médicos).'), 0, 1, 'L');
+    $pdf->Ln(1.5);
+
+    $pdf->SetFont('Arial', 'B', 8.5);
+    $pdf->SetFillColor(25, 135, 84);
+    $pdf->SetTextColor(255, 255, 255);
+    $pdf->SetDrawColor(20, 105, 65);
+    $pdf->SetLineWidth(0.3);
+    $pdf->Cell(80, 7.5, pdfTxt('  Método de Pago'), 1, 0, 'L', true);
+    $pdf->Cell(40, 7.5, pdfTxt('Moneda Base'), 1, 0, 'C', true);
+    $pdf->Cell(30, 7.5, pdfTxt('N° Transac.'), 1, 0, 'C', true);
+    $pdf->Cell(45, 7.5, pdfTxt('Total  '), 1, 1, 'R', true);
+
+    $pdf->SetDrawColor(226, 232, 240);
+    $pdf->SetLineWidth(0.2);
+    $fillProd = false;
+
+    foreach ($filasMetodosProductos as $fp) {
+        $pdf->SetFillColor($fillProd ? 243 : 255, $fillProd ? 250 : 255, $fillProd ? 245 : 255);
+        $monedaBaseProd = clasificarMonedaFormaPago($fp['forma_pago']);
+        $monedaEtiquetaProd = ($monedaBaseProd === 'Bs') ? 'Bolívares (Bs.)' : 'Dólares ($ USD)';
+
+        $pdf->SetFont('Arial', 'B', 8.5);
+        $pdf->SetTextColor(29, 67, 83);
+        $pdf->Cell(80, 7.5, pdfTxt('  ' . $fp['forma_pago']), 1, 0, 'L', true);
+
+        $pdf->SetFont('Arial', '', 8);
+        $pdf->SetTextColor(100, 105, 110);
+        $pdf->Cell(40, 7.5, pdfTxt($monedaEtiquetaProd), 1, 0, 'C', true);
+
+        $pdf->SetFont('Arial', 'B', 8.5);
+        $pdf->SetTextColor(40, 40, 40);
+        $pdf->Cell(30, 7.5, (string)$fp['total_transacciones'], 1, 0, 'C', true);
+
+        $pdf->SetFont('Arial', 'B', 8.5);
+        if ($monedaBaseProd === 'Bs') {
+            $pdf->SetTextColor(30, 30, 30);
+            $textoMontoProd = number_format((float)$fp['total_bs'], 2, ',', '.') . ' Bs.  ';
+        } else {
+            $pdf->SetTextColor(29, 67, 83);
+            $textoMontoProd = '$ ' . number_format((float)$fp['total_usd'], 2, '.', ',') . '  ';
+        }
+        $pdf->Cell(45, 7.5, $textoMontoProd, 1, 1, 'R', true);
+
+        $fillProd = !$fillProd;
+    }
+}
+
 $pdf->Ln(8);
 
 // -------------------------------------------------------------
@@ -389,6 +533,67 @@ $pdf->Cell(30, 8, (string)$resumenMoneda['USD']['transacciones'], 1, 0, 'C', tru
 $pdf->SetFont('Arial', 'B', 8.5);
 $pdf->SetTextColor(29, 67, 83);
 $pdf->Cell(45, 8, '$ ' . number_format($resumenMoneda['USD']['total_usd'], 2, '.', ',') . '  ', 1, 1, 'R', true);
+
+// Filas de productos (si existen ventas en el período)
+if ($totalesProductos['transacciones'] > 0) {
+    // Productos en Bolívares
+    $pdf->SetFillColor(240, 249, 244);
+    $pdf->SetFont('Arial', 'B', 8.5);
+    $pdf->SetTextColor(29, 67, 83);
+    $pdf->Cell(80, 8, pdfTxt('  Ventas de Productos en Bolívares'), 1, 0, 'L', true);
+
+    $pdf->SetFont('Arial', '', 7.5);
+    $pdf->SetTextColor(100, 105, 110);
+    $pdf->Cell(40, 8, pdfTxt('Productos / Bs'), 1, 0, 'C', true);
+
+    $pdf->SetFont('Arial', 'B', 8.5);
+    $pdf->SetTextColor(40, 40, 40);
+    $pdf->Cell(30, 8, (string)$resumenMoneda['Bs']['transacciones_prod'], 1, 0, 'C', true);
+
+    $pdf->SetTextColor(30, 30, 30);
+    $pdf->Cell(45, 8, number_format($resumenMoneda['Bs']['total_bs_prod'], 2, ',', '.') . ' Bs.  ', 1, 1, 'R', true);
+
+    // Productos en Dólares
+    $pdf->SetFillColor(248, 249, 250);
+    $pdf->SetFont('Arial', 'B', 8.5);
+    $pdf->SetTextColor(29, 67, 83);
+    $pdf->Cell(80, 8, pdfTxt('  Ventas de Productos en Dólares'), 1, 0, 'L', true);
+
+    $pdf->SetFont('Arial', '', 7.5);
+    $pdf->SetTextColor(100, 105, 110);
+    $pdf->Cell(40, 8, pdfTxt('Productos / USD'), 1, 0, 'C', true);
+
+    $pdf->SetFont('Arial', 'B', 8.5);
+    $pdf->SetTextColor(40, 40, 40);
+    $pdf->Cell(30, 8, (string)$resumenMoneda['USD']['transacciones_prod'], 1, 0, 'C', true);
+
+    $pdf->SetTextColor(29, 67, 83);
+    $pdf->Cell(45, 8, '$ ' . number_format($resumenMoneda['USD']['total_usd_prod'], 2, '.', ',') . '  ', 1, 1, 'R', true);
+
+    // Total general citas + productos
+    $totalTransGeneral = $granTotalTransacciones + $totalesProductos['transacciones'];
+    $totalBsGeneral = $granTotalBs + $totalesProductos['total_bs'];
+    $totalUsdGeneral = $granTotalUsd + $totalesProductos['total_usd'];
+
+    $pdf->SetFillColor(235, 244, 248);
+    $pdf->SetFont('Arial', 'B', 8.5);
+    $pdf->SetTextColor(29, 67, 83);
+    $pdf->SetDrawColor(180, 205, 215);
+    $pdf->SetLineWidth(0.3);
+    $pdf->Cell(80, 8, pdfTxt('  TOTAL GENERAL (Citas + Productos)'), 1, 0, 'L', true);
+
+    $pdf->SetFont('Arial', '', 7.5);
+    $pdf->SetTextColor(100, 105, 110);
+    $pdf->Cell(40, 8, pdfTxt('Citas y Productos'), 1, 0, 'C', true);
+
+    $pdf->SetFont('Arial', 'B', 8.5);
+    $pdf->SetTextColor(40, 40, 40);
+    $pdf->Cell(30, 8, (string)$totalTransGeneral, 1, 0, 'C', true);
+
+    $pdf->SetFont('Arial', 'B', 7.5);
+    $pdf->SetTextColor(29, 67, 83);
+    $pdf->Cell(45, 8, '$ ' . number_format($totalUsdGeneral, 2, '.', ',') . ' | ' . number_format($totalBsGeneral, 2, ',', '.') . ' Bs  ', 1, 1, 'R', true);
+}
 
 // -------------------------------------------------------------
 // SECCIÓN 3: DETALLE DE PAGOS DE LA SEMANA
@@ -481,6 +686,101 @@ if (empty($pagosDetalle)) {
 
         $fill = !$fill;
     }
+}
+
+// -------------------------------------------------------------
+// SECCIÓN 4: VENTAS DE PRODUCTOS DE LA SEMANA
+// -------------------------------------------------------------
+$pdf->Ln(8);
+
+if (!empty($ventasProductosDetalle)) {
+    if ($pdf->GetY() > 215) {
+        $pdf->AddPage();
+    }
+
+    $pdf->SetFont('Arial', 'B', 10);
+    $pdf->SetTextColor(29, 67, 83);
+    $pdf->Cell(195, 6, pdfTxt('4. VENTAS DE PRODUCTOS DE LA SEMANA'), 0, 1, 'L');
+    $pdf->SetFont('Arial', '', 8);
+    $pdf->SetTextColor(100, 100, 100);
+    $pdf->Cell(195, 4, pdfTxt('Detalle de cada venta de producto registrada en el período (100% Centro ADH).'), 0, 1, 'L');
+    $pdf->Ln(2);
+
+    $imprimirCabeceraProductos = function (FPDF $pdf): void {
+        $pdf->SetFont('Arial', 'B', 8.5);
+        $pdf->SetFillColor(25, 135, 84);
+        $pdf->SetTextColor(255, 255, 255);
+        $pdf->SetDrawColor(20, 105, 65);
+        $pdf->SetLineWidth(0.3);
+
+        // Suma de anchos: 22 + 83 + 18 + 45 + 27 = 195 mm
+        $pdf->Cell(22, 7.5, pdfTxt('Fecha'), 1, 0, 'C', true);
+        $pdf->Cell(83, 7.5, pdfTxt('  Producto'), 1, 0, 'L', true);
+        $pdf->Cell(18, 7.5, pdfTxt('Cant.'), 1, 0, 'C', true);
+        $pdf->Cell(45, 7.5, pdfTxt('  Método de Pago'), 1, 0, 'L', true);
+        $pdf->Cell(27, 7.5, pdfTxt('Monto  '), 1, 1, 'R', true);
+    };
+
+    $imprimirCabeceraProductos($pdf);
+
+    $pdf->SetFont('Arial', '', 8.5);
+    $pdf->SetDrawColor(226, 232, 240);
+    $pdf->SetLineWidth(0.2);
+
+    $fill = false;
+    foreach ($ventasProductosDetalle as $vp) {
+        if ($pdf->GetY() > 255) {
+            $pdf->AddPage();
+            $imprimirCabeceraProductos($pdf);
+            $pdf->SetFont('Arial', '', 8.5);
+            $pdf->SetDrawColor(226, 232, 240);
+            $pdf->SetLineWidth(0.2);
+        }
+
+        if ($fill) {
+            $pdf->SetFillColor(248, 249, 250);
+        } else {
+            $pdf->SetFillColor(255, 255, 255);
+        }
+
+        $monedaProd = clasificarMonedaFormaPago($vp['forma_pago']);
+        $fechaProdFmt = date('d/m/Y', strtotime($vp['fecha']));
+        $productoStr = mb_substr($vp['producto_nombre'], 0, 42);
+
+        $pdf->SetFont('Arial', '', 8);
+        $pdf->SetTextColor(70, 70, 70);
+        $pdf->Cell(22, 7, $fechaProdFmt, 1, 0, 'C', true);
+
+        $pdf->SetFont('Arial', 'B', 8.5);
+        $pdf->SetTextColor(29, 67, 83);
+        $pdf->Cell(83, 7, pdfTxt('  ' . $productoStr), 1, 0, 'L', true);
+
+        $pdf->SetFont('Arial', '', 8);
+        $pdf->SetTextColor(80, 85, 90);
+        $pdf->Cell(18, 7, (string)(int)$vp['cantidad'], 1, 0, 'C', true);
+        $pdf->Cell(45, 7, pdfTxt('  ' . $vp['forma_pago']), 1, 0, 'L', true);
+
+        $pdf->SetFont('Arial', 'B', 8.5);
+        if ($monedaProd === 'Bs') {
+            $pdf->SetTextColor(30, 30, 30);
+            $montoProdStr = number_format((float)$vp['monto_bs'], 2, ',', '.') . ' Bs.  ';
+        } else {
+            $pdf->SetTextColor(29, 67, 83);
+            $montoProdStr = '$ ' . number_format((float)$vp['monto_usd'], 2, '.', ',') . '  ';
+        }
+        $pdf->Cell(27, 7, $montoProdStr, 1, 1, 'R', true);
+
+        $fill = !$fill;
+    }
+
+    // Resumen de productos
+    $pdf->SetFont('Arial', 'B', 8.5);
+    $pdf->SetFillColor(235, 244, 248);
+    $pdf->SetTextColor(29, 67, 83);
+    $pdf->SetDrawColor(180, 205, 215);
+    $pdf->SetLineWidth(0.3);
+    $pdf->Cell(168, 7.5, pdfTxt('  TOTAL PRODUCTOS (' . $totalesProductos['unidades'] . ' unidades):'), 1, 0, 'L', true);
+    $pdf->Cell(27, 7.5, '$ ' . number_format($totalesProductos['total_usd'], 2, '.', ',') . '  ', 1, 1, 'R', true);
 }
 
 // Enviar PDF al navegador

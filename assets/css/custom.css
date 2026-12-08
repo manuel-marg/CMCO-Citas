@@ -791,6 +791,16 @@ body {
         0 8px 18px -2px rgba(15, 23, 42, 0.07);
 }
 
+/* Los toasts no deben interceptar los clicks sobre los controles
+   cuando un modal está abierto (ej: error de validación en "Confirmar Venta") */
+body.modal-open .toast-pro {
+    pointer-events: none;
+}
+
+body.modal-open .toast-pro .toast-pro-close {
+    pointer-events: auto;
+}
+
 /* Shimmer Superior Sutil */
 .toast-pro::before {
     content: '';

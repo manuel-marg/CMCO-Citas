@@ -114,6 +114,38 @@
             </div>
         </div>
 
+        <!-- Tarjeta de Ventas de Productos del Período (100% Centro ADH) -->
+        <div class="card shadow-sm border-success-subtle mb-4 d-none" id="card_ventas_productos_liq">
+            <div class="card-header bg-success-subtle py-2 px-3 d-flex justify-content-between align-items-center">
+                <span class="fw-bold text-dark small">
+                    <i class="bi bi-bag-check text-success me-1"></i> Ventas de Productos del Período (100% Centro ADH)
+                </span>
+                <span class="badge bg-success" id="badge_total_ventas_prod">$0.00</span>
+            </div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-sm table-hover align-middle mb-0 text-center" style="font-size: 0.82rem;">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Fecha</th>
+                                <th class="text-start ps-3">Producto</th>
+                                <th>Cant.</th>
+                                <th>P. Unit. ($)</th>
+                                <th>Total ($)</th>
+                                <th>Total (Bs.)</th>
+                                <th>Formas de Pago</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tbody_ventas_productos_liq">
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            <div class="card-footer bg-white py-1 px-3 text-muted small" style="font-size: 0.72rem;">
+                <i class="bi bi-info-circle me-1"></i> Estas ventas pertenecen <strong>100% al Centro ADH</strong> y no modifican los honorarios por médico. Se suman al balance institucional del período.
+            </div>
+        </div>
+
         <!-- Detalle de Citas del Médico Seleccionado -->
         <div class="card shadow-sm border-0 d-none" id="card_detalle_medico">
             <div class="card-header bg-white d-flex justify-content-between align-items-center py-3">

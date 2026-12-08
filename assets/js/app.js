@@ -31,7 +31,11 @@ const AppState = {
     pacientesSearch: '',
     pacientesTotal: 0,
     pacientesTotalFiltrados: 0,
-    pacientesTotalPages: 1
+    pacientesTotalPages: 1,
+    // Catálogo de productos cacheado para edición y ventas
+    productosCatalogo: [],
+    // Submódulo activo de Productos: 'ventas' | 'inventario'
+    productosVista: 'ventas'
 };
 
 /**
@@ -114,7 +118,7 @@ async function initApp() {
 
     // Soporte para navegación directa por hash de URL (ej: #medicos, #liquidacion)
     const initialHash = window.location.hash.replace('#', '');
-    if (initialHash && ['agenda', 'liquidacion', 'beneficios', 'pacientes', 'medicos'].includes(initialHash)) {
+    if (initialHash && ['agenda', 'liquidacion', 'beneficios', 'pacientes', 'productos', 'medicos'].includes(initialHash)) {
         showSection(initialHash);
     }
 
@@ -133,7 +137,7 @@ async function initApp() {
 
     window.addEventListener('hashchange', () => {
         const h = window.location.hash.replace('#', '');
-        if (h && ['agenda', 'liquidacion', 'beneficios', 'pacientes', 'medicos'].includes(h)) {
+        if (h && ['agenda', 'liquidacion', 'beneficios', 'pacientes', 'productos', 'medicos'].includes(h)) {
             showSection(h);
         }
     });
@@ -158,7 +162,7 @@ function inicializarTooltips() {
  * -------------------------------------------------------------
  */
 function showSection(sectionId) {
-    const sections = ['agenda', 'liquidacion', 'beneficios', 'pacientes', 'medicos'];
+    const sections = ['agenda', 'liquidacion', 'beneficios', 'pacientes', 'productos', 'medicos'];
     sections.forEach(s => {
         const el = document.getElementById(`section-${s}`);
         const tab = document.getElementById(`tab-${s}`);
@@ -181,6 +185,10 @@ function showSection(sectionId) {
     if (sectionId === 'liquidacion') cargarLiquidacion();
     if (sectionId === 'beneficios') cargarBeneficios();
     if (sectionId === 'pacientes') cargarDirectorioPacientes();
+    if (sectionId === 'productos') {
+        mostrarProductosVista(AppState.productosVista || 'ventas');
+        cargarProductos();
+    }
     if (sectionId === 'medicos') cargarCatalogoMedicos();
 
     inicializarTooltips();
@@ -2036,6 +2044,7 @@ async function cargarLiquidacion() {
             if (data.liquidaciones.length === 0) {
                 tbody.innerHTML = '<tr><td colspan="9" class="py-4 text-muted">No hay registros de citas en este mes.</td></tr>';
                 tfoot.innerHTML = '';
+                renderizarVentasProductosLiquidacion(data.ventas_productos);
                 return;
             }
 
@@ -2114,10 +2123,54 @@ async function cargarLiquidacion() {
                     cardDeduc.classList.add('d-none');
                 }
             }
+
+            renderizarVentasProductosLiquidacion(data.ventas_productos);
         }
     } catch (e) {
         tbody.innerHTML = `<tr><td colspan="9" class="py-4 text-danger">Error al cargar liquidación: ${e.message}</td></tr>`;
     }
+}
+
+function renderizarVentasProductosLiquidacion(ventasProd) {
+    const card = document.getElementById('card_ventas_productos_liq');
+    const tbody = document.getElementById('tbody_ventas_productos_liq');
+    const badge = document.getElementById('badge_total_ventas_prod');
+    if (!card || !tbody) return;
+
+    const detalle = (ventasProd && Array.isArray(ventasProd.detalle)) ? ventasProd.detalle : [];
+
+    if (!ventasProd || detalle.length === 0) {
+        card.classList.add('d-none');
+        tbody.innerHTML = '';
+        return;
+    }
+
+    let html = '';
+    detalle.forEach(v => {
+        const totalUsd = parseFloat(v.total_usd || 0);
+        const totalBsRaw = parseFloat(v.total_bs || 0);
+        const tasa = parseFloat(v.tasa_bcv_aplicada || 0);
+        const totalBs = totalBsRaw > 0 ? totalBsRaw : (totalUsd * tasa);
+        const fechaFmt = v.fecha ? new Date(v.fecha + 'T00:00:00').toLocaleDateString('es-VE') : '-';
+
+        html += `
+            <tr>
+                <td class="small">${fechaFmt}</td>
+                <td class="text-start ps-3 fw-bold text-dark">${escaparHtmlProducto(v.producto_nombre)}</td>
+                <td>${parseInt(v.cantidad || 0, 10)}</td>
+                <td>$${parseFloat(v.precio_unitario_usd || 0).toFixed(2)}</td>
+                <td class="fw-bold text-success">$${totalUsd.toFixed(2)}</td>
+                <td class="fw-bold">${formatearMontoBs(totalBs)}</td>
+                <td><span class="badge bg-light text-dark border">${escaparHtmlProducto(v.formas_pago || '-')}</span></td>
+            </tr>
+        `;
+    });
+
+    tbody.innerHTML = html;
+    if (badge) {
+        badge.innerText = `$${parseFloat(ventasProd.total_usd || 0).toFixed(2)} · ${formatearMontoBs(ventasProd.total_bs || 0)}`;
+    }
+    card.classList.remove('d-none');
 }
 
 async function verDetalleMedico(medicoId, nombreMedico) {
@@ -3396,3 +3449,590 @@ document.addEventListener('keydown', (e) => {
         }
     }
 });
+
+/**
+ * -------------------------------------------------------------
+ * MÓDULO PRODUCTOS Y VENTAS
+ * Catálogo con stock + registro de ventas con pago simple o mixto.
+ * -------------------------------------------------------------
+ */
+function escaparHtmlProducto(valor) {
+    return String(valor ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function fechaLocalISO() {
+    const ahora = new Date();
+    const desplazamiento = ahora.getTimezoneOffset() * 60000;
+    return new Date(ahora.getTime() - desplazamiento).toISOString().slice(0, 10);
+}
+
+function formatearMontoBs(valor) {
+    return 'Bs. ' + (parseFloat(valor) || 0).toLocaleString('es-VE', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2
+    });
+}
+
+function actualizarTituloImpresionProductos() {
+    const titulo = document.getElementById('print_prod_titulo');
+    if (!titulo) return;
+
+    if (AppState.productosVista === 'inventario') {
+        titulo.innerText = 'Inventario de Productos';
+        return;
+    }
+
+    const inputFecha = document.getElementById('prod_fecha_ventas');
+    const fecha = (inputFecha && inputFecha.value) ? inputFecha.value : '';
+    titulo.innerText = fecha ? `Ventas de Productos del ${fecha}` : 'Ventas de Productos';
+}
+
+/**
+ * Alterna entre los submódulos de Productos: 'ventas' e 'inventario'.
+ * Se invoca desde el submenú del navbar y desde las pestañas internas.
+ */
+function mostrarProductosVista(vista) {
+    const normalizada = (vista === 'inventario') ? 'inventario' : 'ventas';
+    AppState.productosVista = normalizada;
+
+    const paneVentas = document.getElementById('productos_pane_ventas');
+    const paneInventario = document.getElementById('productos_pane_inventario');
+    const tabVentas = document.getElementById('prod_subtab_ventas');
+    const tabInventario = document.getElementById('prod_subtab_inventario');
+
+    if (paneVentas) paneVentas.classList.toggle('d-none', normalizada !== 'ventas');
+    if (paneInventario) paneInventario.classList.toggle('d-none', normalizada !== 'inventario');
+    if (tabVentas) tabVentas.classList.toggle('active', normalizada === 'ventas');
+    if (tabInventario) tabInventario.classList.toggle('active', normalizada === 'inventario');
+
+    const seccion = document.getElementById('section-productos');
+    if (seccion && seccion.classList.contains('d-none')) {
+        showSection('productos');
+        return;
+    }
+
+    actualizarTituloImpresionProductos();
+}
+
+async function cargarProductos() {
+    const inputFecha = document.getElementById('prod_fecha_ventas');
+    if (inputFecha && !inputFecha.value) {
+        inputFecha.value = fechaLocalISO();
+    }
+
+    actualizarTituloImpresionProductos();
+    const printFecha = document.getElementById('print_prod_fecha');
+    if (printFecha) {
+        const ahora = new Date();
+        printFecha.innerText = `Emitido: ${ahora.toLocaleDateString('es-VE')} ${ahora.toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' })}`;
+    }
+
+    const tbody = document.getElementById('tbody_productos_catalogo');
+    if (tbody) {
+        tbody.innerHTML = '<tr><td colspan="8" class="py-4 text-muted">Cargando catálogo de productos...</td></tr>';
+    }
+
+    try {
+        const res = await fetch('api/productos.php?activo=all');
+        const json = await res.json();
+
+        if (!json.success) {
+            throw new Error(json.message || 'No se pudo cargar el catálogo');
+        }
+
+        AppState.productosCatalogo = Array.isArray(json.data.productos) ? json.data.productos : [];
+        if (json.data.formas_pago) {
+            AppState.formasPago = json.data.formas_pago;
+        }
+
+        renderizarCatalogoProductos(AppState.productosCatalogo);
+        await cargarVentasProductos();
+    } catch (e) {
+        if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="8" class="py-4 text-danger">Error al cargar productos: ${escaparHtmlProducto(e.message)}</td></tr>`;
+        }
+    }
+}
+
+function renderizarCatalogoProductos(lista) {
+    const tbody = document.getElementById('tbody_productos_catalogo');
+    if (!tbody) return;
+
+    if (!Array.isArray(lista) || lista.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="8" class="py-4 text-muted">No hay productos registrados. Use “+ Nuevo Producto” para crear el primero.</td></tr>';
+        return;
+    }
+
+    let html = '';
+    lista.forEach(p => {
+        const precio = parseFloat(p.precio_usd || 0);
+        const costo = (p.costo_usd !== null && p.costo_usd !== undefined && p.costo_usd !== '') ? parseFloat(p.costo_usd) : null;
+        const margen = costo !== null ? (precio - costo) : null;
+        const stock = parseInt(p.stock || 0, 10);
+        const stockMinimo = parseInt(p.stock_minimo || 0, 10);
+        const activo = parseInt(p.activo || 0, 10) === 1;
+
+        let badgeEstado = '';
+        if (!activo) {
+            badgeEstado = '<span class="badge bg-secondary">Inactivo</span>';
+        } else if (stock <= 0) {
+            badgeEstado = '<span class="badge bg-danger">Agotado</span>';
+        } else if (stock <= stockMinimo) {
+            badgeEstado = '<span class="badge bg-warning text-dark">Bajo mínimo</span>';
+        } else {
+            badgeEstado = '<span class="badge bg-success">Disponible</span>';
+        }
+
+        const botonVender = (activo && stock > 0)
+            ? `<button class="btn btn-sm btn-success py-0 px-2 me-1" title="Registrar venta" onclick="abrirModalVentaProducto(${p.id})"><i class="bi bi-cart-plus"></i></button>`
+            : `<button class="btn btn-sm btn-outline-secondary py-0 px-2 me-1" disabled title="Sin stock o inactivo"><i class="bi bi-cart-x"></i></button>`;
+
+        html += `
+            <tr class="${activo ? '' : 'opacity-75'}">
+                <td class="text-start ps-3 fw-bold text-primary">${escaparHtmlProducto(p.nombre)}</td>
+                <td class="small text-muted">${escaparHtmlProducto(p.descripcion || '-')}</td>
+                <td class="fw-bold text-success">$${precio.toFixed(2)}</td>
+                <td>${costo !== null ? '$' + costo.toFixed(2) : '-'}</td>
+                <td class="fw-bold ${margen !== null && margen < 0 ? 'text-danger' : 'text-secondary'}">${margen !== null ? '$' + margen.toFixed(2) : '-'}</td>
+                <td class="fw-bold">${stock}</td>
+                <td>${badgeEstado}</td>
+                <td class="no-print">
+                    ${botonVender}
+                    <button class="btn btn-sm btn-outline-primary py-0 px-2 me-1" title="Editar producto" onclick="abrirModalEditarProducto(${p.id})"><i class="bi bi-pencil"></i></button>
+                    <button class="btn btn-sm btn-outline-danger py-0 px-2" title="Eliminar / desactivar producto" onclick="eliminarProducto(${p.id})"><i class="bi bi-trash"></i></button>
+                </td>
+            </tr>
+        `;
+    });
+
+    tbody.innerHTML = html;
+}
+
+function filtrarCatalogoProductos(texto) {
+    const q = String(texto || '').trim().toLowerCase();
+    if (!q) {
+        renderizarCatalogoProductos(AppState.productosCatalogo);
+        return;
+    }
+    const filtrados = AppState.productosCatalogo.filter(p =>
+        String(p.nombre || '').toLowerCase().includes(q) ||
+        String(p.descripcion || '').toLowerCase().includes(q)
+    );
+    renderizarCatalogoProductos(filtrados);
+}
+
+function actualizarMargenProducto() {
+    const precio = parseFloat(document.getElementById('prod_precio').value) || 0;
+    const costoRaw = document.getElementById('prod_costo').value;
+    const display = document.getElementById('prod_margen_display');
+    if (!display) return;
+    if (costoRaw === '' || costoRaw === null) {
+        display.value = '-';
+        return;
+    }
+    const costo = parseFloat(costoRaw) || 0;
+    display.value = '$' + (precio - costo).toFixed(2);
+}
+
+function abrirModalNuevoProducto() {
+    document.getElementById('form_guardar_producto').reset();
+    document.getElementById('prod_form_id').value = '0';
+    document.getElementById('prod_activo').checked = true;
+    document.getElementById('prod_precio').value = '0.00';
+    document.getElementById('prod_stock').value = '0';
+    document.getElementById('prod_stock_minimo').value = '0';
+    document.getElementById('prod_margen_display').value = '$0.00';
+    document.getElementById('modalGuardarProductoLabel').innerHTML = '<i class="bi bi-box-seam me-1"></i> Registrar Producto';
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('modalGuardarProducto')).show();
+}
+
+function abrirModalEditarProducto(id) {
+    const p = AppState.productosCatalogo.find(x => parseInt(x.id, 10) === parseInt(id, 10));
+    if (!p) {
+        mostrarToast('No se encontró el producto seleccionado', 'danger');
+        return;
+    }
+
+    document.getElementById('prod_form_id').value = p.id;
+    document.getElementById('prod_nombre').value = p.nombre || '';
+    document.getElementById('prod_descripcion').value = p.descripcion || '';
+    document.getElementById('prod_precio').value = parseFloat(p.precio_usd || 0).toFixed(2);
+    document.getElementById('prod_costo').value = (p.costo_usd !== null && p.costo_usd !== undefined) ? parseFloat(p.costo_usd).toFixed(2) : '';
+    document.getElementById('prod_stock').value = parseInt(p.stock || 0, 10);
+    document.getElementById('prod_stock_minimo').value = parseInt(p.stock_minimo || 0, 10);
+    document.getElementById('prod_activo').checked = parseInt(p.activo || 0, 10) === 1;
+    document.getElementById('modalGuardarProductoLabel').innerHTML = '<i class="bi bi-pencil-square me-1"></i> Editar Producto';
+    actualizarMargenProducto();
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('modalGuardarProducto')).show();
+}
+
+async function guardarProducto(event) {
+    event.preventDefault();
+
+    const id = parseInt(document.getElementById('prod_form_id').value || '0', 10);
+    const payload = {
+        id: id,
+        nombre: document.getElementById('prod_nombre').value.trim(),
+        descripcion: document.getElementById('prod_descripcion').value.trim(),
+        precio_usd: parseFloat(document.getElementById('prod_precio').value) || 0,
+        costo_usd: document.getElementById('prod_costo').value === '' ? null : (parseFloat(document.getElementById('prod_costo').value) || 0),
+        stock: parseInt(document.getElementById('prod_stock').value || '0', 10),
+        stock_minimo: parseInt(document.getElementById('prod_stock_minimo').value || '0', 10),
+        activo: document.getElementById('prod_activo').checked ? 1 : 0
+    };
+
+    if (!payload.nombre) {
+        mostrarToast('El nombre del producto es obligatorio', 'warning');
+        return;
+    }
+
+    try {
+        const res = await fetch('api/productos.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const json = await res.json();
+
+        if (json.success) {
+            bootstrap.Modal.getInstance(document.getElementById('modalGuardarProducto'))?.hide();
+            mostrarToast(json.message || 'Producto guardado exitosamente');
+            await cargarProductos();
+        } else {
+            mostrarToast(json.message || 'No se pudo guardar el producto', 'danger');
+        }
+    } catch (e) {
+        mostrarToast('Error de comunicación al guardar el producto', 'danger');
+    }
+}
+
+async function eliminarProducto(id) {
+    const producto = AppState.productosCatalogo.find(p => parseInt(p.id, 10) === parseInt(id, 10));
+    const nombre = producto ? producto.nombre : 'seleccionado';
+
+    if (!confirm(`¿Desea eliminar el producto "${nombre}"?\n\nSi ya tiene ventas registradas, será desactivado para conservar el historial.`)) {
+        return;
+    }
+
+    try {
+        const res = await fetch('api/productos.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'eliminar', id: id })
+        });
+        const json = await res.json();
+
+        if (json.success) {
+            mostrarToast(json.message || 'Producto procesado exitosamente');
+            await cargarProductos();
+        } else {
+            mostrarToast(json.message || 'No se pudo eliminar el producto', 'danger');
+        }
+    } catch (e) {
+        mostrarToast('Error de comunicación al eliminar el producto', 'danger');
+    }
+}
+
+async function cargarVentasProductos() {
+    const fechaInput = document.getElementById('prod_fecha_ventas');
+    const fecha = (fechaInput && fechaInput.value) ? fechaInput.value : fechaLocalISO();
+    const tbody = document.getElementById('tbody_ventas_productos');
+
+    if (tbody) {
+        tbody.innerHTML = '<tr><td colspan="8" class="py-4 text-muted">Cargando ventas...</td></tr>';
+    }
+
+    try {
+        const res = await fetch(`api/ventas_productos.php?fecha=${encodeURIComponent(fecha)}`);
+        const json = await res.json();
+
+        if (!json.success) {
+            throw new Error(json.message || 'No se pudieron cargar las ventas');
+        }
+
+        renderizarVentasProductos(json.data);
+    } catch (e) {
+        if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="8" class="py-4 text-danger">Error al cargar ventas: ${escaparHtmlProducto(e.message)}</td></tr>`;
+        }
+    }
+}
+
+function renderizarVentasProductos(data) {
+    const tbody = document.getElementById('tbody_ventas_productos');
+    const ventas = Array.isArray(data.ventas) ? data.ventas : [];
+    const totales = data.totales || {};
+
+    if (tbody) {
+        if (ventas.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="8" class="py-4 text-muted">No hay ventas registradas en la fecha seleccionada.</td></tr>';
+        } else {
+            let html = '';
+            ventas.forEach(v => {
+                const anulada = parseInt(v.anulada || 0, 10) === 1;
+                const totalUsd = parseFloat(v.total_usd || 0);
+                const totalBs = parseFloat(v.total_bs || 0);
+                const cantidad = parseInt(v.cantidad || 0, 10);
+                const formas = v.formas_pago || '-';
+                const fechaFmt = v.fecha ? new Date(v.fecha + 'T00:00:00').toLocaleDateString('es-VE') : '-';
+
+                html += `
+                    <tr class="${anulada ? 'table-secondary text-decoration-line-through opacity-75' : ''}">
+                        <td class="small">${fechaFmt}</td>
+                        <td class="text-start ps-3 fw-bold ${anulada ? 'text-muted' : 'text-dark'}">${escaparHtmlProducto(v.producto_nombre)}</td>
+                        <td>${cantidad}</td>
+                        <td>$${parseFloat(v.precio_unitario_usd || 0).toFixed(2)}</td>
+                        <td class="fw-bold text-success">$${totalUsd.toFixed(2)}</td>
+                        <td class="fw-bold">${formatearMontoBs(totalBs)}</td>
+                        <td><span class="badge bg-light text-dark border">${escaparHtmlProducto(formas)}</span>${anulada ? '<div class="small text-danger mt-1">Anulada</div>' : ''}</td>
+                        <td class="no-print">
+                            ${anulada
+                                ? '<span class="badge bg-secondary">Anulada</span>'
+                                : `<button class="btn btn-sm btn-outline-danger py-0 px-2" title="Anular venta" onclick="anularVentaProducto(${v.id})"><i class="bi bi-x-circle"></i> Anular</button>`}
+                        </td>
+                    </tr>
+                `;
+            });
+            tbody.innerHTML = html;
+        }
+    }
+
+    const totalUsd = parseFloat(totales.total_usd || 0);
+    const totalBs = parseFloat(totales.total_bs || 0);
+
+    const badgeTotal = document.getElementById('prod_badge_total_ventas');
+    if (badgeTotal) badgeTotal.innerText = `$${totalUsd.toFixed(2)} · ${formatearMontoBs(totalBs)}`;
+}
+
+function poblarSelectFormasPagoVenta() {
+    const s1 = document.getElementById('venta_forma_1');
+    const s2 = document.getElementById('venta_forma_2');
+    if (!s1 || !s2) return;
+
+    s1.innerHTML = '<option value="">Seleccione...</option>';
+    s2.innerHTML = '<option value="">Seleccione...</option>';
+
+    Object.keys(AppState.formasPago || {}).forEach(k => {
+        s1.innerHTML += `<option value="${escaparHtmlProducto(k)}">${escaparHtmlProducto(AppState.formasPago[k])}</option>`;
+        s2.innerHTML += `<option value="${escaparHtmlProducto(k)}">${escaparHtmlProducto(AppState.formasPago[k])}</option>`;
+    });
+}
+
+function abrirModalVentaProducto(productoId = null) {
+    const form = document.getElementById('form_venta_producto');
+    if (form) form.reset();
+
+    const selectProd = document.getElementById('venta_producto_id');
+    if (!selectProd) return;
+
+    selectProd.innerHTML = '<option value="">Seleccione un producto...</option>';
+    const disponibles = AppState.productosCatalogo.filter(p =>
+        parseInt(p.activo || 0, 10) === 1 && parseInt(p.stock || 0, 10) > 0
+    );
+
+    if (disponibles.length === 0) {
+        mostrarToast('No hay productos activos con stock disponible. Registre stock antes de vender.', 'warning');
+        return;
+    }
+
+    disponibles.forEach(p => {
+        selectProd.innerHTML += `<option value="${p.id}">${escaparHtmlProducto(p.nombre)} — $${parseFloat(p.precio_usd || 0).toFixed(2)} (Stock: ${parseInt(p.stock || 0, 10)})</option>`;
+    });
+
+    poblarSelectFormasPagoVenta();
+
+    const fechaInput = document.getElementById('venta_fecha');
+    const fechaVentas = document.getElementById('prod_fecha_ventas');
+    fechaInput.value = (fechaVentas && fechaVentas.value) ? fechaVentas.value : fechaLocalISO();
+
+    const tasaInput = document.getElementById('venta_tasa_bcv');
+    tasaInput.value = (parseFloat(AppState.tasaBcv) || 0).toFixed(4);
+
+    document.getElementById('venta_check_pago_mixto').checked = false;
+    document.getElementById('venta_container_pago_2').classList.add('d-none');
+    document.getElementById('venta_monto_2').value = '0.00';
+    document.getElementById('venta_monto_1').value = '0.00';
+    document.getElementById('venta_cantidad').value = '1';
+    document.getElementById('venta_precio_unitario').value = '0.00';
+    document.getElementById('venta_stock_info').innerText = 'Stock disponible: -';
+    document.getElementById('venta_total_display').value = '$0.00';
+    document.getElementById('venta_monto_bs_1').value = '';
+    document.getElementById('venta_monto_bs_2').value = '';
+
+    if (productoId) {
+        selectProd.value = String(productoId);
+    }
+
+    alCambiarProductoVenta();
+
+    bootstrap.Modal.getOrCreateInstance(document.getElementById('modalVentaProducto')).show();
+}
+
+function alCambiarProductoVenta() {
+    const selectProd = document.getElementById('venta_producto_id');
+    const id = parseInt(selectProd.value || '0', 10);
+    const producto = AppState.productosCatalogo.find(p => parseInt(p.id, 10) === id);
+
+    if (!producto) {
+        document.getElementById('venta_stock_info').innerText = 'Stock disponible: -';
+        document.getElementById('venta_precio_unitario').value = '0.00';
+        recalcularVentaProducto();
+        return;
+    }
+
+    const stock = parseInt(producto.stock || 0, 10);
+    document.getElementById('venta_stock_info').innerHTML =
+        `Stock disponible: <strong class="${stock > 0 ? 'text-success' : 'text-danger'}">${stock}</strong> ${producto.descripcion ? '· ' + escaparHtmlProducto(producto.descripcion) : ''}`;
+    document.getElementById('venta_precio_unitario').value = parseFloat(producto.precio_usd || 0).toFixed(2);
+    document.getElementById('venta_cantidad').value = '1';
+
+    if (!document.getElementById('venta_check_pago_mixto').checked) {
+        const total = (parseFloat(producto.precio_usd || 0) || 0) * 1;
+        document.getElementById('venta_monto_1').value = total.toFixed(2);
+    }
+
+    recalcularVentaProducto();
+}
+
+function togglePagoMixtoVenta() {
+    const activo = document.getElementById('venta_check_pago_mixto').checked;
+    const contenedor = document.getElementById('venta_container_pago_2');
+    const monto2 = document.getElementById('venta_monto_2');
+
+    if (activo) {
+        contenedor.classList.remove('d-none');
+        if ((parseFloat(monto2.value) || 0) < 0) monto2.value = '0.00';
+    } else {
+        contenedor.classList.add('d-none');
+        monto2.value = '0.00';
+    }
+    recalcularVentaProducto();
+}
+
+function recalcularVentaProducto() {
+    const cantidad = Math.max(1, parseInt(document.getElementById('venta_cantidad').value || '1', 10));
+    const precio = parseFloat(document.getElementById('venta_precio_unitario').value) || 0;
+    const tasa = parseFloat(document.getElementById('venta_tasa_bcv').value) || 0;
+    const total = cantidad * precio;
+    const mixto = document.getElementById('venta_check_pago_mixto').checked;
+
+    document.getElementById('venta_total_display').value = '$' + total.toFixed(2);
+
+    const monto1Input = document.getElementById('venta_monto_1');
+    if (!mixto) {
+        monto1Input.value = total.toFixed(2);
+    }
+
+    const monto1 = parseFloat(monto1Input.value) || 0;
+    const monto2 = mixto ? (parseFloat(document.getElementById('venta_monto_2').value) || 0) : 0;
+
+    document.getElementById('venta_monto_bs_1').value = formatearMontoBs(monto1 * tasa);
+    document.getElementById('venta_monto_bs_2').value = mixto ? formatearMontoBs(monto2 * tasa) : '';
+
+    const totalCobrar = monto1 + monto2;
+    const display = document.getElementById('venta_total_cobrar_display');
+    if (display) {
+        display.innerText = `$${totalCobrar.toFixed(2)} / ${formatearMontoBs(totalCobrar * tasa)}`;
+        display.classList.toggle('text-danger', Math.abs(totalCobrar - total) > 0.01);
+        display.classList.toggle('text-success', Math.abs(totalCobrar - total) <= 0.01);
+    }
+}
+
+async function guardarVentaProducto(event) {
+    event.preventDefault();
+
+    const productoId = parseInt(document.getElementById('venta_producto_id').value || '0', 10);
+    const cantidad = parseInt(document.getElementById('venta_cantidad').value || '0', 10);
+    const precio = parseFloat(document.getElementById('venta_precio_unitario').value) || 0;
+    const fecha = document.getElementById('venta_fecha').value;
+    const tasa = parseFloat(document.getElementById('venta_tasa_bcv').value) || 0;
+    const mixto = document.getElementById('venta_check_pago_mixto').checked;
+
+    const forma1 = document.getElementById('venta_forma_1').value;
+    const monto1 = parseFloat(document.getElementById('venta_monto_1').value) || 0;
+    const forma2 = mixto ? document.getElementById('venta_forma_2').value : '';
+    const monto2 = mixto ? (parseFloat(document.getElementById('venta_monto_2').value) || 0) : 0;
+
+    const total = cantidad * precio;
+    if (productoId <= 0 || cantidad <= 0) {
+        mostrarToast('Seleccione un producto e indique una cantidad mayor a cero', 'warning');
+        return;
+    }
+    if (forma1 === '' || monto1 <= 0) {
+        mostrarToast('Indique la primera forma de pago y su monto', 'warning');
+        return;
+    }
+    if (mixto && (forma2 === '' || monto2 <= 0)) {
+        mostrarToast('El pago mixto requiere una segunda forma de pago con monto mayor a cero', 'warning');
+        return;
+    }
+    if (Math.abs((monto1 + monto2) - total) > 0.01) {
+        mostrarToast(`Los montos de pago ($${(monto1 + monto2).toFixed(2)}) no coinciden con el total de la venta ($${total.toFixed(2)})`, 'danger');
+        return;
+    }
+
+    const payload = {
+        producto_id: productoId,
+        cantidad: cantidad,
+        precio_unitario_usd: precio,
+        fecha: fecha,
+        tasa_bcv: tasa,
+        forma_1: forma1,
+        monto_1: monto1,
+        referencia_1: document.getElementById('venta_referencia_1').value.trim(),
+        forma_2: forma2,
+        monto_2: monto2,
+        referencia_2: mixto ? document.getElementById('venta_referencia_2').value.trim() : '',
+        nota: document.getElementById('venta_nota').value.trim()
+    };
+
+    try {
+        const res = await fetch('api/ventas_productos.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        const json = await res.json();
+
+        if (json.success) {
+            bootstrap.Modal.getInstance(document.getElementById('modalVentaProducto'))?.hide();
+            mostrarToast(json.message || 'Venta registrada exitosamente');
+            const fechaVentas = document.getElementById('prod_fecha_ventas');
+            if (fechaVentas && fecha) fechaVentas.value = fecha;
+            await cargarProductos();
+        } else {
+            mostrarToast(json.message || 'No se pudo registrar la venta', 'danger');
+        }
+    } catch (e) {
+        mostrarToast('Error de comunicación al registrar la venta', 'danger');
+    }
+}
+
+async function anularVentaProducto(id) {
+    if (!confirm('¿Desea anular esta venta? Las unidades volverán al stock del producto.')) {
+        return;
+    }
+
+    try {
+        const res = await fetch('api/ventas_productos.php', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'anular', id: id, motivo: 'Anulación manual desde el módulo Productos' })
+        });
+        const json = await res.json();
+
+        if (json.success) {
+            mostrarToast(json.message || 'Venta anulada y stock restituido');
+            await cargarProductos();
+        } else {
+            mostrarToast(json.message || 'No se pudo anular la venta', 'danger');
+        }
+    } catch (e) {
+        mostrarToast('Error de comunicación al anular la venta', 'danger');
+    }
+}

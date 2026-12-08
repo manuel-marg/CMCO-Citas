@@ -95,7 +95,58 @@ CREATE TABLE IF NOT EXISTS `pagos_citas` (
     FOREIGN KEY (`cita_id`) REFERENCES `citas`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
--- 7. Tabla de Usuarios del Sistema (Para control de acceso por roles)
+-- 7. Catálogo de Productos (maní, velas, etc.)
+CREATE TABLE IF NOT EXISTS `productos` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `nombre` VARCHAR(120) NOT NULL,
+    `descripcion` VARCHAR(255) NULL,
+    `precio_usd` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    `costo_usd` DECIMAL(10,2) NULL,
+    `stock` INT NOT NULL DEFAULT 0,
+    `stock_minimo` INT NOT NULL DEFAULT 0,
+    `activo` TINYINT(1) NOT NULL DEFAULT 1,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY `uk_productos_nombre` (`nombre`),
+    INDEX `idx_productos_activo` (`activo`)
+) ENGINE=InnoDB;
+
+-- 8. Ventas de Productos
+CREATE TABLE IF NOT EXISTS `ventas_productos` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `producto_id` INT NULL,
+    `producto_nombre` VARCHAR(120) NOT NULL,
+    `cantidad` INT NOT NULL DEFAULT 1,
+    `precio_unitario_usd` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    `total_usd` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    `fecha` DATE NOT NULL,
+    `tasa_bcv_aplicada` DECIMAL(12,4) NULL,
+    `anulada` TINYINT(1) NOT NULL DEFAULT 0,
+    `motivo_anulacion` VARCHAR(255) NULL,
+    `nota` VARCHAR(255) NULL,
+    `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX `idx_ventas_fecha` (`fecha`),
+    INDEX `idx_ventas_producto` (`producto_id`),
+    INDEX `idx_ventas_anulada` (`anulada`),
+    FOREIGN KEY (`producto_id`) REFERENCES `productos`(`id`) ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB;
+
+-- 9. Pagos de Ventas (soporte para pagos mixtos)
+CREATE TABLE IF NOT EXISTS `pagos_ventas` (
+    `id` INT AUTO_INCREMENT PRIMARY KEY,
+    `venta_id` INT NOT NULL,
+    `numero_pago` TINYINT NOT NULL DEFAULT 1 COMMENT '1 para Forma 1, 2 para Forma 2',
+    `forma_pago` VARCHAR(50) NOT NULL,
+    `monto_usd` DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    `monto_bs` DECIMAL(14,2) NOT NULL DEFAULT 0.00,
+    `tasa_cambio` DECIMAL(12,4) NOT NULL,
+    `referencia` VARCHAR(100) NULL,
+    `fecha_pago` TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    INDEX `idx_pagos_ventas_venta` (`venta_id`),
+    FOREIGN KEY (`venta_id`) REFERENCES `ventas_productos`(`id`) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- 10. Tabla de Usuarios del Sistema (Para control de acceso por roles)
 CREATE TABLE IF NOT EXISTS `usuarios` (
     `id` INT AUTO_INCREMENT PRIMARY KEY,
     `nombre` VARCHAR(100) NOT NULL,

@@ -1,6 +1,9 @@
 # Composer
 /vendor/
 
+# Respaldos de base de datos (contienen datos reales de pacientes)
+/database/backups/
+
 # Logs y temporales
 *.log
 *.tmp

@@ -154,16 +154,16 @@ try {
             // Ejecutar sentencias del archivo SQL
             $sqlContenido = file_get_contents($archivoPath);
             if (!empty(trim($sqlContenido))) {
-                $db->beginTransaction();
                 try {
+                    // MySQL/MariaDB no soporta transacciones para DDL (CREATE/ALTER):
+                    // cada sentencia provoca un commit implicito. Ejecutar sin
+                    // beginTransaction evita el error "There is no active transaction".
                     $db->exec($sqlContenido);
-                    $stmtReg = $db->prepare("INSERT INTO sistema_migraciones (archivo) VALUES (:archivo)");
+                    $stmtReg = $db->prepare("INSERT IGNORE INTO sistema_migraciones (archivo) VALUES (:archivo)");
                     $stmtReg->execute([':archivo' => $nombreArchivo]);
-                    $db->commit();
                     registrarLog("Migración '{$nombreArchivo}' ejecutada y registrada exitosamente.", 'success');
                     $migracionesAplicadas++;
                 } catch (Exception $exMig) {
-                    $db->rollBack();
                     registrarLog("Error al ejecutar '{$nombreArchivo}': " . $exMig->getMessage(), 'danger');
                     break;
                 }
