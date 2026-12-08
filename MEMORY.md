@@ -213,16 +213,17 @@ Para facilitar la instalación y migración del sistema en cualquier servidor o 
 * **Stock Automático:**
   * Al registrar una venta se valida y descuenta stock dentro de una transacción con `SELECT ... FOR UPDATE`; si no alcanza, la venta se rechaza con mensaje claro.
   * Al anular una venta, las unidades **se devuelven** al stock y la venta queda con `anulada = 1` (nunca se borra físicamente).
+  * **Eliminación definitiva:** el action `eliminar` (método DELETE en `api/ventas_productos.php`) **borra definitivamente** el registro de la venta y sus pagos (`DELETE FROM ventas_productos` / `DELETE FROM pagos_ventas`). Si la venta estaba activa, el stock se devuelve al inventario. Es la vía operativa para retirar un registro de venta erróneo sin dejarlo visible en el listado (la anulación se reserva para trazabilidad/conservación).
   * Editar una venta no está permitido: se anula y se registra de nuevo para conservar trazabilidad.
   * Eliminar un producto con ventas lo **desactiva** (`activo = 0`); solo se borra si nunca tuvo ventas.
 * **Estados de Stock en el Catálogo:** `Disponible` (verde), `Bajo mínimo` (amarillo, `stock <= stock_minimo`) y `Agotado` (rojo, `stock <= 0`).
 * **Navegación en Dos Submódulos:** El navbar muestra **Productos** como menú desplegable con:
-  * **Ventas:** fecha de trabajo, registro de ventas (pago simple o mixto), listado y anulación del día.
+  * **Ventas:** fecha de trabajo, registro de ventas (pago simple o mixto), listado y anulación del día. Permite filtrar consultas por **Día / Semana / Mes** completo (controles `btnPeriodoHoy/Semana/Mes` + navegación `cambiarPeriodoVentas`), con la tabla cargando el rango `desde`/`hasta` correspondiente.
   * **Inventario:** catálogo, búsqueda, alta/edición de productos, precios, costos, stock y estado.
   * Dentro de la vista también hay pestañas equivalentes. El submódulo activo se conserva en `AppState.productosVista` y el título de impresión cambia según la vista.
 * **API:**
   * `api/productos.php`: GET catálogo (con métricas de stock), POST crear/editar, POST `action=eliminar` (borra o desactiva según historial).
-  * `api/ventas_productos.php`: GET por fecha o rango con totales, POST registrar venta (transacción + descuento de stock + 1 o 2 pagos), PATCH/DELETE anular con devolución de stock.
+  * `api/ventas_productos.php`: GET por fecha o rango con totales, POST registrar venta (transacción + descuento de stock + 1 o 2 pagos), PATCH/DELETE anular con devolución de stock, DELETE `action=eliminar` (borrado definitivo + devolución de stock si estaba activa).
 * **Integración en Reportes:**
   * `api/liquidacion.php` agrega la clave `ventas_productos` (`cantidad`, `unidades`, `total_usd`, `total_bs`, `detalle`) sin tocar la matemática por médico.
   * `api/liquidacion_pdf.php`: nueva Sección 3 "Ventas de Productos" y filas de balance `Ventas de Productos (100% Centro)` y `TOTAL INGRESOS CENTRO (ADH + Productos)`.
