@@ -37,7 +37,7 @@
             <!-- Barra de Control de Ventas -->
             <div class="agenda-bar mb-3 no-print">
                 <div class="row g-3 align-items-center">
-                    <div class="col-xl-5 col-lg-5 col-md-12">
+                    <div class="col-xl-8 col-lg-8 col-md-12">
                         <h4 class="fw-bold mb-1 text-primary">
                             <i class="bi bi-cart3 me-1"></i> Ventas de Productos
                         </h4>
@@ -45,19 +45,12 @@
                             Registre ventas con pago simple o mixto y consulte el historial del período.
                         </p>
                     </div>
-                    <div class="col-xl-4 col-lg-4 col-md-6 d-flex align-items-center gap-2">
-                        <label class="form-label mb-0 fw-bold small text-muted">Fecha ventas:</label>
-                        <input type="date" class="form-control fw-bold border-primary" id="prod_fecha_ventas" onchange="onCambiarFechaVentas(this.value)">
-                        <button class="btn btn-primary" onclick="cargarProductos()" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Recargar productos y ventas">
-                            <i class="bi bi-arrow-repeat"></i>
+                    <div class="col-xl-4 col-lg-4 col-md-12 text-md-end d-flex align-items-center justify-content-md-end gap-2">
+                        <button type="button" class="btn btn-outline-primary shadow-sm" onclick="toggleFiltroPeriodoVentas()" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Mostrar u ocultar filtros de período">
+                            <i class="bi bi-funnel"></i>
                         </button>
-                    </div>
-                    <div class="col-xl-3 col-lg-3 col-md-6 text-md-end d-flex align-items-center justify-content-md-end gap-2">
-                        <button type="button" class="btn btn-outline-primary shadow-sm" onclick="toggleFiltroPeriodoVentas()" title="Mostrar u ocultar filtros de período">
-                            <i class="bi bi-funnel"></i> Filtro
-                        </button>
-                        <button class="btn btn-success fw-bold shadow-sm" onclick="abrirModalVentaProducto()">
-                            <i class="bi bi-cart-plus me-1"></i> + Registrar Venta
+                        <button class="btn btn-success fw-bold shadow-sm" onclick="abrirModalVentaProducto()" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Registrar venta">
+                            <i class="bi bi-cart-plus"></i>
                         </button>
                     </div>
                 </div>
@@ -86,6 +79,10 @@
                         <button class="btn btn-outline-primary" onclick="cambiarPeriodoVentas(-1)" title="Período Anterior">
                             <i class="bi bi-chevron-left"></i>
                         </button>
+
+                        <div id="wrapper_nav_dia_ventas" class="flex-grow-1">
+                            <input type="date" class="form-control fw-bold text-center border-primary" id="prod_fecha_ventas" onchange="onCambiarFechaVentas(this.value)">
+                        </div>
 
                         <div id="wrapper_nav_semana_ventas" class="flex-grow-1 d-none text-center">
                             <div class="badge bg-light text-primary border border-primary px-3 py-2 fs-6 w-100 text-truncate" id="prod_label_periodo_semana">

@@ -3811,7 +3811,6 @@ function obtenerRangoPeriodoVentas(periodo) {
 
 function actualizarLabelPeriodoVentas() {
     const el = document.getElementById('labelPeriodoVentas');
-    if (!el) return;
     const periodo = AppState.productoPeriodo;
     if (!periodo) return;
 
@@ -3821,14 +3820,16 @@ function actualizarLabelPeriodoVentas() {
         const d2 = parseLocalDate(fin);
         const meses = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
         const texto = `Semana del ${d1.getDate()} ${meses[d1.getMonth()]} al ${d2.getDate()} ${meses[d2.getMonth()]} ${d2.getFullYear()}`;
-        el.innerText = texto;
+        if (el) el.innerText = texto;
         const badgeSemana = document.getElementById('prod_label_periodo_semana');
         if (badgeSemana) badgeSemana.innerText = texto;
     } else if (periodo.tipo === 'mes') {
-        el.innerText = obtenerTextoMesEs(periodo.desde);
+        const texto = obtenerTextoMesEs(periodo.desde);
+        if (el) el.innerText = texto;
     } else {
         const f = periodo.hasta || periodo.desde;
-        el.innerText = f ? `Ventas del ${f}` : 'Ventas del día';
+        const texto = f ? `Ventas del ${f}` : 'Ventas del día';
+        if (el) el.innerText = texto;
     }
 }
 
