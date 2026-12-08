@@ -6,6 +6,7 @@
  * - GET:   lista ventas por fecha o rango, con totales.
  * - POST:  registra una venta (descuenta stock) o anula una venta (devuelve stock).
  * - PATCH: anula una venta indicando motivo.
+ * - DELETE: elimina definitivamente una venta (borrado de registro + pagos, ajuste de stock si estaba activa).
  */
 
 declare(strict_types=1);
@@ -111,6 +112,49 @@ if ($method === 'GET') {
 if ($method === 'POST' || $method === 'PATCH' || $method === 'DELETE') {
     $input = json_decode(file_get_contents('php://input'), true) ?? $_POST;
     $action = trim($input['action'] ?? '');
+
+    // Eliminación definitiva de una venta (borrado del registro + pagos, con ajuste de stock si estaba activa)
+    if ($action === 'eliminar') {
+        $ventaId = (int)($input['id'] ?? ($_GET['id'] ?? 0));
+
+        if ($ventaId <= 0) {
+            sendJsonResponse(false, null, 'ID de venta no válido', 400);
+        }
+
+        $pdo->beginTransaction();
+        try {
+            $stmt = $pdo->prepare("SELECT * FROM ventas_productos WHERE id = :id FOR UPDATE");
+            $stmt->execute([':id' => $ventaId]);
+            $venta = $stmt->fetch();
+
+            if (!$venta) {
+                $pdo->rollBack();
+                sendJsonResponse(false, null, 'La venta indicada no existe', 404);
+            }
+
+            if ((int)$venta['anulada'] === 0) {
+                if (!empty($venta['producto_id'])) {
+                    $upStock = $pdo->prepare("UPDATE productos SET stock = stock + :cantidad WHERE id = :pid");
+                    $upStock->execute([':cantidad' => (int)$venta['cantidad'], ':pid' => (int)$venta['producto_id']]);
+                }
+            }
+
+            $delPagos = $pdo->prepare("DELETE FROM pagos_ventas WHERE venta_id = :vid");
+            $delPagos->execute([':vid' => $ventaId]);
+
+            $delVenta = $pdo->prepare("DELETE FROM ventas_productos WHERE id = :id");
+            $delVenta->execute([':id' => $ventaId]);
+
+            $pdo->commit();
+
+            sendJsonResponse(true, ['id' => $ventaId], 'Venta eliminada definitivamente del registro', 200);
+        } catch (Exception $e) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            sendJsonResponse(false, null, 'Error al eliminar la venta: ' . $e->getMessage(), 500);
+        }
+    }
 
     // Anulación de venta
     if ($method === 'PATCH' || $method === 'DELETE' || $action === 'anular') {

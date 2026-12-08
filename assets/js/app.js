@@ -35,7 +35,13 @@ const AppState = {
     // Catálogo de productos cacheado para edición y ventas
     productosCatalogo: [],
     // Submódulo activo de Productos: 'ventas' | 'inventario'
-    productosVista: 'ventas'
+    productosVista: 'ventas',
+    // Período de ventas en el submódulo Productos: 'dia' | 'semana' | 'mes'
+    productoPeriodo: {
+        tipo: 'dia',
+        desde: new Date().toISOString().slice(0, 10),
+        hasta: new Date().toISOString().slice(0, 10)
+    }
 };
 
 /**
@@ -3487,6 +3493,18 @@ function actualizarTituloImpresionProductos() {
         return;
     }
 
+    const periodo = AppState.productoPeriodo;
+    if (periodo && periodo.tipo === 'semana') {
+        const { inicio, fin } = obtenerLimitesSemana(periodo.desde);
+        titulo.innerText = `Ventas de Productos - Semana del ${inicio} al ${fin}`;
+        return;
+    }
+
+    if (periodo && periodo.tipo === 'mes') {
+        titulo.innerText = `Ventas de Productos - ${obtenerTextoMesEs(periodo.desde)}`;
+        return;
+    }
+
     const inputFecha = document.getElementById('prod_fecha_ventas');
     const fecha = (inputFecha && inputFecha.value) ? inputFecha.value : '';
     titulo.innerText = fecha ? `Ventas de Productos del ${fecha}` : 'Ventas de Productos';
@@ -3739,16 +3757,18 @@ async function eliminarProducto(id) {
 }
 
 async function cargarVentasProductos() {
-    const fechaInput = document.getElementById('prod_fecha_ventas');
-    const fecha = (fechaInput && fechaInput.value) ? fechaInput.value : fechaLocalISO();
     const tbody = document.getElementById('tbody_ventas_productos');
-
     if (tbody) {
         tbody.innerHTML = '<tr><td colspan="8" class="py-4 text-muted">Cargando ventas...</td></tr>';
     }
 
+    const periodo = AppState.productoPeriodo || { tipo: 'dia', desde: new Date().toISOString().slice(0, 10), hasta: new Date().toISOString().slice(0, 10) };
+    const rango = obtenerRangoPeriodoVentas(periodo);
+    const desde = rango.desde;
+    const hasta = rango.hasta;
+
     try {
-        const res = await fetch(`api/ventas_productos.php?fecha=${encodeURIComponent(fecha)}`);
+        const res = await fetch(`api/ventas_productos.php?desde=${encodeURIComponent(desde)}&hasta=${encodeURIComponent(hasta)}`);
         const json = await res.json();
 
         if (!json.success) {
@@ -3763,6 +3783,101 @@ async function cargarVentasProductos() {
     }
 }
 
+/**
+ * Calcula el rango (desde / hasta) de ventas según el período seleccionado:
+ * 'dia', 'semana' o 'mes'.
+ */
+function obtenerRangoPeriodoVentas(periodo) {
+    const tipo = (periodo && periodo.tipo) ? periodo.tipo : 'dia';
+    const ref = (periodo && periodo.desde) ? periodo.desde : new Date().toISOString().slice(0, 10);
+
+    if (tipo === 'semana') {
+        const { inicio, fin } = obtenerLimitesSemana(ref);
+        return { tipo, desde: inicio, hasta: fin };
+    }
+
+    if (tipo === 'mes') {
+        const d = parseLocalDate(ref);
+        const primer = new Date(d.getFullYear(), d.getMonth(), 1);
+        const ultimo = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+        const desde = formatDateISO(primer);
+        const hasta = formatDateISO(ultimo);
+        return { tipo, desde, hasta };
+    }
+
+    const dia = ref;
+    return { tipo, desde: dia, hasta: dia };
+}
+
+function actualizarLabelPeriodoVentas() {
+    const el = document.getElementById('labelPeriodoVentas');
+    if (!el) return;
+    const periodo = AppState.productoPeriodo;
+    if (!periodo) return;
+
+    if (periodo.tipo === 'semana') {
+        const { inicio, fin } = obtenerLimitesSemana(periodo.desde);
+        const d1 = parseLocalDate(inicio);
+        const d2 = parseLocalDate(fin);
+        const meses = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+        el.innerText = `Semana del ${d1.getDate()} ${meses[d1.getMonth()]} al ${d2.getDate()} ${meses[d2.getMonth()]} ${d2.getFullYear()}`;
+    } else if (periodo.tipo === 'mes') {
+        el.innerText = obtenerTextoMesEs(periodo.desde);
+    } else {
+        const f = periodo.hasta || periodo.desde;
+        el.innerText = f ? `Ventas del ${f}` : 'Ventas del día';
+    }
+}
+
+function seleccionarPeriodoVentas(tipo) {
+    const rango = obtenerRangoPeriodoVentas({ tipo: tipo });
+    AppState.productoPeriodo = { tipo: rango.tipo, desde: rango.desde, hasta: rango.hasta };
+    const inputFecha = document.getElementById('prod_fecha_ventas');
+    if (inputFecha) inputFecha.value = rango.hasta;
+    actualizarLabelPeriodoVentas();
+    cargarVentasProductos();
+}
+
+function cambiarPeriodoVentas(delta) {
+    const actual = AppState.productoPeriodo || { tipo: 'dia', desde: new Date().toISOString().slice(0, 10), hasta: new Date().toISOString().slice(0, 10) };
+    const rango = obtenerRangoPeriodoVentas(actual);
+
+    if (actual.tipo === 'dia') {
+        const d = parseLocalDate(rango.hasta);
+        d.setDate(d.getDate() + delta);
+        AppState.productoPeriodo = { tipo: 'dia', desde: formatDateISO(d), hasta: formatDateISO(d) };
+        const inputFecha = document.getElementById('prod_fecha_ventas');
+        if (inputFecha) inputFecha.value = formatDateISO(d);
+    } else if (actual.tipo === 'semana') {
+        const d = parseLocalDate(rango.desde);
+        d.setDate(d.getDate() + (delta * 7));
+        const res = obtenerLimitesSemana(formatDateISO(d));
+        AppState.productoPeriodo = { tipo: 'semana', desde: res.inicio, hasta: res.fin };
+        const inputFecha = document.getElementById('prod_fecha_ventas');
+        if (inputFecha) inputFecha.value = res.fin;
+    } else if (actual.tipo === 'mes') {
+        const d = parseLocalDate(rango.desde);
+        d.setMonth(d.getMonth() + delta);
+        const primer = new Date(d.getFullYear(), d.getMonth(), 1);
+        const ultimo = new Date(d.getFullYear(), d.getMonth() + 1, 0);
+        AppState.productoPeriodo = { tipo: 'mes', desde: formatDateISO(primer), hasta: formatDateISO(ultimo) };
+        const inputFecha = document.getElementById('prod_fecha_ventas');
+        if (inputFecha) inputFecha.value = formatDateISO(ultimo);
+    }
+
+    actualizarLabelPeriodoVentas();
+    cargarVentasProductos();
+}
+
+function onCambiarFechaVentas(value) {
+    if (!value) return;
+    AppState.productoPeriodo = { tipo: 'dia', desde: value, hasta: value };
+    const inputFecha = document.getElementById('prod_fecha_ventas');
+    if (inputFecha) inputFecha.value = value;
+    actualizarLabelPeriodoVentas();
+    cargarVentasProductos();
+}
+
 function renderizarVentasProductos(data) {
     const tbody = document.getElementById('tbody_ventas_productos');
     const ventas = Array.isArray(data.ventas) ? data.ventas : [];
@@ -3770,7 +3885,7 @@ function renderizarVentasProductos(data) {
 
     if (tbody) {
         if (ventas.length === 0) {
-            tbody.innerHTML = '<tr><td colspan="8" class="py-4 text-muted">No hay ventas registradas en la fecha seleccionada.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="8" class="py-4 text-muted">No hay ventas registradas en el período seleccionado.</td></tr>';
         } else {
             let html = '';
             ventas.forEach(v => {
@@ -3793,7 +3908,11 @@ function renderizarVentasProductos(data) {
                         <td class="no-print">
                             ${anulada
                                 ? '<span class="badge bg-secondary">Anulada</span>'
-                                : `<button class="btn btn-sm btn-outline-danger py-0 px-2" title="Anular venta" onclick="anularVentaProducto(${v.id})"><i class="bi bi-x-circle"></i> Anular</button>`}
+                                : `<div class="d-flex gap-2 justify-content-center">
+                                    <button class="btn btn-sm btn-outline-danger py-0 px-2" title="Anular venta (devuelve stock)" onclick="anularVentaProducto(${v.id})"><i class="bi bi-x-circle"></i> Anular</button>
+                                    <button class="btn btn-sm btn-outline-secondary py-0 px-2" title="Eliminar venta definitivamente" onclick="eliminarVentaProducto(${v.id})"><i class="bi bi-trash"></i> Eliminar</button>
+                                </div>`
+                            }
                         </td>
                     </tr>
                 `;
@@ -4034,5 +4153,29 @@ async function anularVentaProducto(id) {
         }
     } catch (e) {
         mostrarToast('Error de comunicación al anular la venta', 'danger');
+    }
+}
+
+async function eliminarVentaProducto(id) {
+    if (!confirm(`¿Desea eliminar definitivamente la venta #${id}?\n\nEl registro de la venta y sus pagos se borrarán del sistema. Si la venta estaba activa, el stock será devuelto al inventario.`)) {
+        return;
+    }
+
+    try {
+        const res = await fetch('api/ventas_productos.php', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'eliminar', id: id })
+        });
+        const json = await res.json();
+
+        if (json.success) {
+            mostrarToast(json.message || 'Venta eliminada definitivamente');
+            await cargarProductos();
+        } else {
+            mostrarToast(json.message || 'No se pudo eliminar la venta', 'danger');
+        }
+    } catch (e) {
+        mostrarToast('Error de comunicación al eliminar la venta', 'danger');
     }
 }

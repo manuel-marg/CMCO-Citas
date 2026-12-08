@@ -42,12 +42,12 @@
                             <i class="bi bi-cart3 me-1"></i> Ventas de Productos
                         </h4>
                         <p class="small text-muted mb-0">
-                            Registre ventas con pago simple o mixto y consulte el historial del día.
+                            Registre ventas con pago simple o mixto y consulte el historial del período.
                         </p>
                     </div>
                     <div class="col-xl-4 col-lg-4 col-md-6 d-flex align-items-center gap-2">
                         <label class="form-label mb-0 fw-bold small text-muted">Fecha ventas:</label>
-                        <input type="date" class="form-control fw-bold border-primary" id="prod_fecha_ventas" onchange="cargarVentasProductos()">
+                        <input type="date" class="form-control fw-bold border-primary" id="prod_fecha_ventas" onchange="onCambiarFechaVentas(this.value)">
                         <button class="btn btn-primary" onclick="cargarProductos()" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Recargar productos y ventas">
                             <i class="bi bi-arrow-repeat"></i>
                         </button>
@@ -58,6 +58,23 @@
                         </button>
                     </div>
                 </div>
+            </div>
+
+            <!-- Controles de período de ventas (Día / Semana / Mes) -->
+            <div class="agenda-bar mb-3 no-print d-flex align-items-center gap-2 flex-wrap">
+                <span class="small fw-bold text-muted me-2">Período:</span>
+                <div class="btn-group btn-group-sm" role="group" aria-label="Período de ventas">
+                    <button type="button" class="btn btn-outline-primary btn-sm" id="btnPeriodoHoy" onclick="seleccionarPeriodoVentas('dia')">Hoy</button>
+                    <button type="button" class="btn btn-outline-primary btn-sm" id="btnPeriodoSemana" onclick="seleccionarPeriodoVentas('semana')">Semana actual</button>
+                    <button type="button" class="btn btn-outline-primary btn-sm" id="btnPeriodoMes" onclick="seleccionarPeriodoVentas('mes')">Mes actual</button>
+                </div>
+                <button type="button" class="btn btn-outline-secondary btn-sm" onclick="cambiarPeriodoVentas(-1)" title="Periodo anterior">
+                    <i class="bi bi-chevron-left"></i> Anterior
+                </button>
+                <button type="button" class="btn btn-outline-secondary btn-sm" onclick="cambiarPeriodoVentas(1)" title="Periodo siguiente">
+                    Siguiente <i class="bi bi-chevron-right"></i>
+                </button>
+                <span class="small text-muted ms-auto" id="labelPeriodoVentas">Ventas del día</span>
             </div>
 
             <!-- Ventas del día seleccionado -->
