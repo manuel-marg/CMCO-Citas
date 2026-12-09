@@ -302,7 +302,7 @@
 
                     <hr class="my-3">
 
-                    <div class="d-flex justify-content-between align-items-center mb-2">
+                    <div class="d-flex justify-content-between align-items-center mb-3">
                         <h6 class="fw-bold text-dark mb-0"><i class="bi bi-wallet2 text-success me-1"></i> Formas de Pago</h6>
                         <div class="form-check form-switch">
                             <input class="form-check-input" type="checkbox" id="venta_check_pago_mixto" onchange="togglePagoMixtoVenta()">
